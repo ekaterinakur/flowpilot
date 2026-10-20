@@ -31,6 +31,14 @@ FlowPilot is an AI-powered platform for diagnosing and repairing failed CI workf
 7. Never expose secrets or credentials.
 8. Do not modify unrelated files.
 
+## Documentation
+
+- Read `docs/architecture.md` before making architectural changes.
+- Read the relevant task specification before implementation.
+- Update architecture documentation when architectural decisions change.
+- Do not duplicate documentation unnecessarily.
+- Clearly distinguish implemented functionality from planned functionality.
+
 ## Agent workflow
 
 For every implementation task:
