@@ -9,6 +9,11 @@ FlowPilot is an AI-powered platform for diagnosing failed GitHub Actions workflo
 
 The system follows a modular monolith architecture with separate frontend, API, and background worker processes.
 
+Currently implemented: the Next.js and NestJS starter applications, a shared pnpm
+workspace and Prettier configuration, root development and verification commands, and
+GitHub Actions CI. The API exposes `/api` and `/api/health`. Authentication, GitHub
+integration, shared contracts, persistence, and the worker described below are planned.
+
 ## 2. Technology Stack
 
 | Layer                 | Technology                                     |
@@ -18,7 +23,7 @@ The system follows a modular monolith architecture with separate frontend, API, 
 | Database              | PostgreSQL, Prisma (planned)                   |
 | Background processing | Redis, BullMQ (planned)                        |
 | AI integration        | LLM provider with structured outputs (planned) |
-| CI/CD                 | GitHub Actions, Docker (planned)               |
+| CI/CD                 | GitHub Actions checks; Docker (planned)        |
 | Package management    | pnpm workspaces                                |
 
 ## 3. Repository Structure
