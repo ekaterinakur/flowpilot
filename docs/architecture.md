@@ -11,15 +11,15 @@ The system follows a modular monolith architecture with separate frontend, API, 
 
 ## 2. Technology Stack
 
-| Layer | Technology |
-|---|---|
-| Frontend | Next.js, React, TypeScript |
-| Backend | NestJS, TypeScript |
-| Database | PostgreSQL, Prisma (planned) |
-| Background processing | Redis, BullMQ (planned) |
-| AI integration | LLM provider with structured outputs (planned) |
-| CI/CD | GitHub Actions, Docker (planned) |
-| Package management | pnpm workspaces |
+| Layer                 | Technology                                     |
+| --------------------- | ---------------------------------------------- |
+| Frontend              | Next.js, React, TypeScript                     |
+| Backend               | NestJS, TypeScript                             |
+| Database              | PostgreSQL, Prisma (planned)                   |
+| Background processing | Redis, BullMQ (planned)                        |
+| AI integration        | LLM provider with structured outputs (planned) |
+| CI/CD                 | GitHub Actions, Docker (planned)               |
+| Package management    | pnpm workspaces                                |
 
 ## 3. Repository Structure
 
@@ -112,14 +112,14 @@ These modules will be introduced incrementally as features are implemented.
 
 ## 8. Architecture Decisions
 
-| Decision | Rationale |
-|---|---|
-| pnpm monorepo | Shared tooling, dependency management, and contracts |
-| Modular NestJS monolith | Simple deployment and clear domain boundaries |
-| Separate worker process | Independent background processing and concurrency |
-| PostgreSQL | Durable relational data and transactional consistency |
-| Redis + BullMQ | Asynchronous jobs and retry handling |
-| Human-approved repairs | Prevent unreviewed repository modifications |
+| Decision                | Rationale                                             |
+| ----------------------- | ----------------------------------------------------- |
+| pnpm monorepo           | Shared tooling, dependency management, and contracts  |
+| Modular NestJS monolith | Simple deployment and clear domain boundaries         |
+| Separate worker process | Independent background processing and concurrency     |
+| PostgreSQL              | Durable relational data and transactional consistency |
+| Redis + BullMQ          | Asynchronous jobs and retry handling                  |
+| Human-approved repairs  | Prevent unreviewed repository modifications           |
 
 ## 9. MVP Boundaries
 

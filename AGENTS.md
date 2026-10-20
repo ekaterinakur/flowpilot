@@ -1,4 +1,3 @@
-
 # FlowPilot — Agent Instructions
 
 ## Project overview
@@ -38,6 +37,13 @@ FlowPilot is an AI-powered platform for diagnosing and repairing failed CI workf
 - Update architecture documentation when architectural decisions change.
 - Do not duplicate documentation unnecessarily.
 - Clearly distinguish implemented functionality from planned functionality.
+
+## Code formatting
+
+- Follow the root Prettier configuration.
+- Run `pnpm format:check` after making changes.
+- Format only files relevant to the task.
+- Avoid unrelated formatting changes.
 
 ## Agent workflow
 
