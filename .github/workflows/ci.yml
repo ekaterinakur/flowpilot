@@ -21,6 +21,18 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+      - name: Configure isolated test database
+        shell: bash
+        run: |
+          test_password="$(openssl rand -hex 24)"
+          test_url="postgresql://flowpilot_test:${test_password}@127.0.0.1:5433/flowpilot_test"
+          echo "::add-mask::${test_password}"
+          echo "::add-mask::${test_url}"
+          printf 'TEST_POSTGRES_PASSWORD=%s\nTEST_DATABASE_URL=%s\n' "$test_password" "$test_url" >> "$GITHUB_ENV"
+      - name: Start isolated PostgreSQL
+        run: docker compose -f compose.test.yml up -d --wait
       - name: Check formatting
         run: pnpm format:check
       - name: Lint
@@ -29,5 +41,10 @@ jobs:
         run: pnpm typecheck
       - name: Test
         run: pnpm test
+      - name: Database integration tests
+        run: pnpm test:integration
       - name: Build
         run: pnpm build
+      - name: Stop isolated PostgreSQL
+        if: ${{ always() && env.TEST_POSTGRES_PASSWORD != '' }}
+        run: docker compose -f compose.test.yml down

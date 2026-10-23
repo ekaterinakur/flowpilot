@@ -11,20 +11,22 @@ The system follows a modular monolith architecture with separate frontend, API, 
 
 Currently implemented: the Next.js and NestJS starter applications, a shared pnpm
 workspace and Prettier configuration, root development and verification commands, and
-GitHub Actions CI. The API exposes `/api` and `/api/health`. Authentication, GitHub
-integration, shared contracts, persistence, and the worker described below are planned.
+GitHub Actions CI. PostgreSQL/Prisma infrastructure, DatabaseModule, and HealthModule
+are implemented. The API exposes `/api`, database-independent `/api/health`, and
+database readiness at `/api/health/ready`. Domain models, authentication, GitHub
+integration, shared contracts, and the worker described below are planned.
 
 ## 2. Technology Stack
 
-| Layer                 | Technology                                     |
-| --------------------- | ---------------------------------------------- |
-| Frontend              | Next.js, React, TypeScript                     |
-| Backend               | NestJS, TypeScript                             |
-| Database              | PostgreSQL, Prisma (planned)                   |
-| Background processing | Redis, BullMQ (planned)                        |
-| AI integration        | LLM provider with structured outputs (planned) |
-| CI/CD                 | GitHub Actions checks; Docker (planned)        |
-| Package management    | pnpm workspaces                                |
+| Layer                 | Technology                                      |
+| --------------------- | ----------------------------------------------- |
+| Frontend              | Next.js, React, TypeScript                      |
+| Backend               | NestJS, TypeScript                              |
+| Database              | PostgreSQL 17, Prisma 7 (infrastructure only)   |
+| Background processing | Redis, BullMQ (planned)                         |
+| AI integration        | LLM provider with structured outputs (planned)  |
+| CI/CD                 | GitHub Actions checks; Docker Compose databases |
+| Package management    | pnpm workspaces                                 |
 
 ## 3. Repository Structure
 
@@ -102,7 +104,25 @@ The worker will initially share NestJS domain modules with the API but run as a 
 - Keep secrets and GitHub installation tokens server-side.
 - Favor simple solutions over premature abstractions.
 
-## 7. Planned Backend Modules
+## 7. Backend Modules
+
+Implemented:
+
+- DatabaseModule: owns the typed database configuration and injectable PrismaService.
+- HealthModule: queries connectivity through PrismaService and exposes readiness.
+
+Prisma and its generated ESM client remain inside `apps/api`. The pool has bounded
+connection and query timeouts and disconnects through Nest lifecycle hooks. HTTP startup
+continues during a database outage so liveness remains available; invalid environment
+configuration fails startup. Readiness returns 503 during an outage and rechecks on
+subsequent requests.
+
+Local development uses a persistent PostgreSQL volume. Integration tests use a separate,
+ephemeral instance with a strict loopback/database/user/port guard. Client generation is
+an explicit setup/CI step. There are no domain models or committed migrations yet; the
+first migration is deferred until a meaningful model is added.
+
+Planned:
 
 - IdentityModule
 - GitHubModule
@@ -110,8 +130,6 @@ The worker will initially share NestJS domain modules with the API but run as a 
 - AgentsModule
 - RepairsModule
 - JobsModule
-- DatabaseModule
-- HealthModule
 
 These modules will be introduced incrementally as features are implemented.
 
