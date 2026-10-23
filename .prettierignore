@@ -8,3 +8,9 @@ pnpm-lock.yaml
 *.tsbuildinfo
 next-env.d.ts
 apps/api/src/generated/prisma/
+
+# Locally installed third-party agent skills.
+apps/api/.agents/skills/
+apps/api/.claude/skills/
+apps/api/.windsurf/skills/
+apps/api/skills-lock.json
