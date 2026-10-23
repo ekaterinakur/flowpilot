@@ -1,0 +1,88 @@
+import { Test } from '@nestjs/testing';
+import type { INestApplication } from '@nestjs/common';
+import type { App } from 'supertest/types.js';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/configure-app.js';
+import { DATABASE_CONFIG } from '../src/database/database.config.js';
+import { PrismaService } from '../src/database/prisma.service.js';
+import { assertTestDatabaseUrl } from './database-target.js';
+import { deployTestMigrations } from './database.setup.js';
+
+describe('PostgreSQL foundation', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  const testUrl = assertTestDatabaseUrl(process.env.DATABASE_URL);
+
+  async function createApp(url: string): Promise<INestApplication<App>> {
+    // Every real connection made by this suite must pass the target guard.
+    assertTestDatabaseUrl(url);
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(DATABASE_CONFIG)
+      .useValue({ url })
+      .compile();
+    const instance: INestApplication<App> = module.createNestApplication();
+    configureApp(instance);
+    await instance.init();
+    return instance;
+  }
+
+  beforeAll(async () => {
+    app = await createApp(testUrl);
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('connects through Nest dependency injection to the dedicated database and role', async () => {
+    const result = await prisma.$queryRaw<{ database_name: string; user_name: string }[]>`
+      SELECT current_database() AS database_name, current_user AS user_name
+    `;
+    expect(result).toEqual([{ database_name: 'flowpilot_test', user_name: 'flowpilot_test' }]);
+  });
+
+  it('deploys the empty migration history idempotently without creating domain tables', async () => {
+    deployTestMigrations(testUrl);
+    const tables = await prisma.$queryRaw<{ table_name: string }[]>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name <> '_prisma_migrations'
+    `;
+    expect(tables).toEqual([]);
+  });
+
+  it('reports real database readiness and preserves liveness', async () => {
+    await request(app.getHttpServer()).get('/api/health/ready').expect(200).expect({
+      status: 'ok',
+      service: 'flowpilot-api',
+      database: 'up',
+    });
+    await request(app.getHttpServer()).get('/api/health').expect(200);
+  });
+
+  it('bounds database queries and remains usable after a statement timeout', async () => {
+    const started = performance.now();
+    await expect(prisma.$queryRaw`SELECT pg_sleep(3)`).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(5_000);
+    await expect(prisma.checkConnection()).resolves.toBe(true);
+  });
+
+  it('starts with failed database authentication, returns 503, and keeps liveness available', async () => {
+    const unavailableUrl = new URL(testUrl);
+    unavailableUrl.password = 'invalid-integration-fixture';
+    const unavailableApp = await createApp(unavailableUrl.toString());
+    try {
+      const started = performance.now();
+      await request(unavailableApp.getHttpServer()).get('/api/health/ready').expect(503).expect({
+        status: 'unavailable',
+        service: 'flowpilot-api',
+        database: 'down',
+      });
+      expect(performance.now() - started).toBeLessThan(5_000);
+      await request(unavailableApp.getHttpServer()).get('/api/health').expect(200);
+    } finally {
+      await unavailableApp.close();
+    }
+  });
+});

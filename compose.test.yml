@@ -1,0 +1,18 @@
+name: flowpilot-test
+
+services:
+  postgres-test:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: flowpilot_test
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:?Set TEST_POSTGRES_PASSWORD in .env or the environment}
+      POSTGRES_DB: flowpilot_test
+    ports:
+      - '127.0.0.1:5433:5432'
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U flowpilot_test -d flowpilot_test']
+      interval: 2s
+      timeout: 3s
+      retries: 15
