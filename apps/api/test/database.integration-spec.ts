@@ -43,13 +43,28 @@ describe('PostgreSQL foundation', () => {
     expect(result).toEqual([{ database_name: 'flowpilot_test', user_name: 'flowpilot_test' }]);
   });
 
-  it('deploys the empty migration history idempotently without creating domain tables', async () => {
+  it('deploys the meaningful migration history idempotently', async () => {
     deployTestMigrations(testUrl);
     const tables = await prisma.$queryRaw<{ table_name: string }[]>`
       SELECT table_name FROM information_schema.tables
       WHERE table_schema = 'public' AND table_name <> '_prisma_migrations'
     `;
-    expect(tables).toEqual([]);
+    expect(tables.map((table) => table.table_name).sort()).toEqual([
+      'GitHubInstallation',
+      'OAuthAttempt',
+      'Repository',
+      'Session',
+      'User',
+      'Workspace',
+    ]);
+    const migrations = await prisma.$queryRaw<
+      { migration_name: string; finished_at: Date | null }[]
+    >`
+      SELECT migration_name, finished_at FROM "_prisma_migrations" ORDER BY migration_name
+    `;
+    expect(migrations).toHaveLength(1);
+    expect(migrations[0].migration_name).toContain('github_app_foundation');
+    expect(migrations[0].finished_at).not.toBeNull();
   });
 
   it('reports real database readiness and preserves liveness', async () => {
