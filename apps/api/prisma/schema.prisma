@@ -10,4 +10,109 @@ datasource db {
   provider = "postgresql"
 }
 
-// Domain models and the first meaningful migration belong to a later task.
+enum OAuthPurpose {
+  LOGIN
+  INSTALL
+}
+
+enum GitHubAccountType {
+  USER
+  ORGANIZATION
+}
+
+enum InstallationStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum RepositorySelection {
+  ALL
+  SELECTED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  githubUserId BigInt     @unique
+  login        String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  workspace    Workspace?
+  sessions     Session[]
+}
+
+model Workspace {
+  id            String               @id @default(uuid()) @db.Uuid
+  ownerUserId   String               @unique @db.Uuid
+  owner         User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  installations GitHubInstallation[]
+}
+
+// Persistence only in FP-003A. Session creation, hashing, encryption and guards follow in FP-003B.
+model Session {
+  id                       String         @id @default(uuid()) @db.Uuid
+  tokenHash                String         @unique @db.Char(64)
+  userId                   String         @db.Uuid
+  user                     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  githubUserTokenEncrypted Bytes
+  expiresAt                DateTime
+  createdAt                DateTime       @default(now())
+  oauthAttempts            OAuthAttempt[]
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model OAuthAttempt {
+  id                    String       @id @default(uuid()) @db.Uuid
+  stateHash             String       @unique @db.Char(64)
+  browserBindingHash    String       @db.Char(64)
+  purpose               OAuthPurpose
+  sessionId             String?      @db.Uuid
+  session               Session?     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  pkceVerifierEncrypted Bytes?
+  expiresAt             DateTime
+  createdAt             DateTime     @default(now())
+
+  @@index([sessionId])
+  @@index([expiresAt])
+}
+
+model GitHubInstallation {
+  id                   String              @id @default(uuid()) @db.Uuid
+  githubInstallationId BigInt              @unique
+  workspaceId          String              @db.Uuid
+  workspace            Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  accountId            BigInt
+  accountLogin         String
+  accountType          GitHubAccountType
+  repositorySelection  RepositorySelection
+  status               InstallationStatus  @default(ACTIVE)
+  syncVersion          Int                 @default(0)
+  lastSyncedAt         DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  repositories         Repository[]
+
+  @@index([workspaceId])
+}
+
+model Repository {
+  id                 String             @id @default(uuid()) @db.Uuid
+  installationId     String             @db.Uuid
+  installation       GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  githubRepositoryId BigInt
+  owner              String
+  name               String
+  fullName           String
+  defaultBranch      String?
+  isPrivate          Boolean
+  removedAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@unique([installationId, githubRepositoryId])
+  @@index([installationId, removedAt, id])
+}

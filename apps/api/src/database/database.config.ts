@@ -1,17 +1,9 @@
-import { existsSync } from 'node:fs';
-import { loadEnvFile } from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { loadRootEnvironment } from '../common/config/load-root-environment.js';
 
 export const DATABASE_CONFIG = Symbol('DATABASE_CONFIG');
 
 export interface DatabaseConfig {
   readonly url: string;
-}
-
-export function loadRootEnvironment(): void {
-  // src/database and dist/database have the same depth below the repository root.
-  const envFile = fileURLToPath(new URL('../../../../.env', import.meta.url));
-  if (existsSync(envFile)) loadEnvFile(envFile);
 }
 
 export function validateDatabaseConfig(env: NodeJS.ProcessEnv): DatabaseConfig {

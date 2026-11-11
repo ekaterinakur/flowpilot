@@ -1,10 +1,7 @@
-import { existsSync } from 'node:fs';
-import { loadEnvFile } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'prisma/config';
+import { loadRootEnvironment } from './src/common/config/load-root-environment.js';
 
-const envFile = fileURLToPath(new URL('../../.env', import.meta.url));
-if (existsSync(envFile)) loadEnvFile(envFile);
+loadRootEnvironment();
 
 export default defineConfig({
   schema: 'prisma/schema.prisma',

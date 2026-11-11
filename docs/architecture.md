@@ -1,7 +1,7 @@
 # FlowPilot — System Architecture
 
 **Status:** Initial design  
-**Last updated:** 2026-10-20
+**Last updated:** 2026-10-28
 
 ## 1. Overview
 
@@ -13,8 +13,11 @@ Currently implemented: the Next.js and NestJS starter applications, a shared pnp
 workspace and Prettier configuration, root development and verification commands, and
 GitHub Actions CI. PostgreSQL/Prisma infrastructure, DatabaseModule, and HealthModule
 are implemented. The API exposes `/api`, database-independent `/api/health`, and
-database readiness at `/api/health/ready`. Domain models, authentication, GitHub
-integration, shared contracts, and the worker described below are planned.
+database readiness at `/api/health/ready`. FP-003A adds the initial identity/GitHub
+schema, meaningful migration, validated GitHub configuration and an injectable Octokit
+adapter. Authentication flows, session services, installation linking, persisted
+repository synchronization, frontend connections, shared contracts and workers remain
+planned.
 
 ## 2. Technology Stack
 
@@ -22,7 +25,7 @@ integration, shared contracts, and the worker described below are planned.
 | --------------------- | ----------------------------------------------- |
 | Frontend              | Next.js, React, TypeScript                      |
 | Backend               | NestJS, TypeScript                              |
-| Database              | PostgreSQL 17, Prisma 7 (infrastructure only)   |
+| Database              | PostgreSQL 17, Prisma 7 with foundation models  |
 | Background processing | Redis, BullMQ (planned)                         |
 | AI integration        | LLM provider with structured outputs (planned)  |
 | CI/CD                 | GitHub Actions checks; Docker Compose databases |
@@ -110,6 +113,9 @@ Implemented:
 
 - DatabaseModule: owns the typed database configuration and injectable PrismaService.
 - HealthModule: queries connectivity through PrismaService and exposes readiness.
+- GitHubApiModule: validated App credentials, Octokit App/user requests, PKCE code
+  exchange, installation token caching and bounded paginated discovery. It has no
+  controllers and is deliberately not wired into AppModule until the identity checkpoint.
 
 Prisma and its generated ESM client remain inside `apps/api`. The pool has bounded
 connection and query timeouts and disconnects through Nest lifecycle hooks. HTTP startup
@@ -119,8 +125,30 @@ subsequent requests.
 
 Local development uses a persistent PostgreSQL volume. Integration tests use a separate,
 ephemeral instance with a strict loopback/database/user/port guard. Client generation is
-an explicit setup/CI step. There are no domain models or committed migrations yet; the
-first migration is deferred until a meaningful model is added.
+an explicit setup/CI step. The first meaningful migration creates User, Workspace,
+Session, OAuthAttempt, GitHubInstallation and Repository. A user owns at most one
+workspace; an installation belongs to one workspace; repositories are unique within
+their installation. Numeric GitHub IDs use PostgreSQL BIGINT and decimal strings at
+the adapter boundary. Sessions and OAuth attempts are storage models only in FP-003A;
+no session management, hashing, encryption or authorization service exists yet.
+
+The App requests Metadata read and Organization Members read. The organization-owner
+verification endpoint accepts GitHub App user access tokens with Members read. Future
+linking must verify active/admin membership, matching account/user IDs, and user access
+to that installation. The adapter supplies facts; it does not grant workspace access.
+
+Octokit auth-app coerces installation IDs to Number, so token minting uses its JWT-signed
+REST client with exact string IDs and a bounded in-memory cache. Explicit REST pagination
+retains cancellation and propagates page errors. Requests time out after five seconds,
+listings after thirty seconds, and partial results are never returned. Adapter failures
+contain only safe codes and optional retry guidance; raw SDK diagnostics are not exposed.
+The listing deadline includes token acquisition and refresh waits. Each caller can stop
+waiting independently; shared token minting retains its own five-second HTTP timeout.
+Runtime configuration, Prisma CLI configuration, and integration setup share root
+environment loading from `src/common/config`. Fetch timeout handling and safe record
+inspection live in `src/common/http` and `src/common/utils`; GitHub schemas, client
+defaults, token caching and error mapping remain inside the GitHub module.
+See README for registration, token handling, and checkpoint boundaries.
 
 Planned:
 
