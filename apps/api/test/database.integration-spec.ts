@@ -8,6 +8,9 @@ import { DATABASE_CONFIG } from '../src/database/database.config.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { assertTestDatabaseUrl } from './database-target.js';
 import { deployTestMigrations } from './database.setup.js';
+import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
+import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { identityConfig, githubConfig } from './identity.fixture.js';
 
 describe('PostgreSQL foundation', () => {
   let app: INestApplication<App>;
@@ -18,6 +21,10 @@ describe('PostgreSQL foundation', () => {
     // Every real connection made by this suite must pass the target guard.
     assertTestDatabaseUrl(url);
     const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(IDENTITY_CONFIG)
+      .useValue(identityConfig)
+      .overrideProvider(GITHUB_CONFIG)
+      .useValue(githubConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url })
       .compile();

@@ -1,6 +1,6 @@
 # FP-003: GitHub App Integration
 
-**Status:** FP-003A implemented and locally verified; awaiting checkpoint review
+**Status:** FP-003A and FP-003B backend implemented; FP-003B awaiting review
 
 **Priority:** High  
 **Branch:** `feat/fp-003-github-integration`
@@ -14,13 +14,14 @@ Integrate FlowPilot with GitHub using a GitHub App, enabling authorized users to
 - **FP-003A:** Initial persistence/migration, validated GitHub App configuration,
   Octokit adapter and isolated tests. No HTTP routes or frontend integration. Session
   and OAuth-attempt models are storage only; no session lifecycle is implemented.
-- **FP-003B:** OAuth/session services and controllers, authorization and installation linking.
-- **FP-003C:** Persisted repository synchronization and minimal frontend connection screen.
+- **FP-003B:** OAuth/session services and controllers, installation authorization/linking,
+  and transactional repository synchronization (moved into this checkpoint by request).
+- **FP-003C:** Minimal frontend connection screen; not started.
 
-Stop for review after FP-003A. The full-task acceptance criteria below remain pending
-until all checkpoints are complete. Members read plus a GitHub App user token supports
-the proposed organization-membership endpoint; active/admin and matching IDs must be
-enforced by FP-003B. App installation access alone does not establish ownership.
+Stop for review after FP-003B. Members read plus a GitHub App user token supports
+the organization-membership endpoint; FP-003B enforces active/admin and matching IDs.
+App installation access alone does not establish ownership. The frontend and a live
+GitHub App smoke test remain outside automated backend verification.
 
 ### FP-003A verification
 
@@ -96,16 +97,46 @@ not been triggered.
 - Do not commit private keys, tokens, or credentials.
 - Do not commit or push without explicit approval.
 
-## Acceptance criteria
+### FP-003B verification
 
-- [ ] GitHub App configuration is validated.
-- [ ] GitHub App can authenticate and access authorized installations.
-- [ ] A user cannot access another user's installation.
-- [ ] Installation ownership is verified before linking.
-- [ ] Repositories are synchronized into PostgreSQL.
-- [ ] Repeated synchronization does not create duplicates.
-- [ ] Repository removal and revoked access are handled.
-- [ ] GitHub API failures produce controlled errors.
-- [ ] Required unit and integration tests pass.
-- [ ] Lint, type-check, build, and formatting checks pass.
-- [ ] Local setup instructions are documented.
+Verified with Node.js 24.22.0: root formatting, lint, type checking, unit/HTTP tests,
+real isolated PostgreSQL integration tests and both production builds. Authentication
+tests exercise actual Nest HTTP routes and Prisma persistence. GitHub calls are mocked;
+one synchronization test composes the real Octokit paginator with the persistence service.
+Tests cover replay/denial/expiry, session rotation/logout, CSRF, ownership and cross-workspace
+denial, renamed/removed/restored repositories, partial pages, SQL rollback and concurrent
+sync/disconnect/reconnect. No new migration or dependency is needed. No live GitHub App
+or hosted CI run has been performed; the frontend is not implemented.
+
+## Acceptance criteria (backend verified with mocked GitHub transport)
+
+FP-003B review corrections preserve the backend endpoint/payload contracts. Session
+replacement consumes the expected, unexpired previous session transactionally, with
+rollback on insert failure. Adapter error provenance restricts session invalidation to
+confirmed user-token rejection; App/installation authentication errors now return 502.
+OAuth starts have process-local per-peer/global limits and coalesced, indexed cleanup
+of at most 100 expired attempts per minute. Binding cookies are isolated per attempt,
+cleared only after matching-state consumption, and cannot interfere across late responses.
+The cookie-name correction requires restarting any already pending legacy login flow.
+
+Regressions cover logout/expiry during code exchange, replacement-insert rollback,
+App/user/installation/OAuth error categories, network/rate-limit preservation, concurrent
+initiation and 429 behavior, bounded cleanup, stale/malformed/replayed callbacks, valid
+denial/failure, and an older valid callback finishing after a newer login starts.
+Process-local quota resets, shared proxy-peer buckets, idle cleanup, fleet-wide limits,
+and expired-session housekeeping remain documented deployment limitations. No dependency,
+migration, frontend, queue or worker was added by these corrections.
+
+- [x] GitHub App configuration is validated.
+- [x] GitHub App authentication/installation access is covered using real Octokit and mocked HTTP.
+- [x] A user cannot access another user's installation.
+- [x] Installation ownership is verified before linking.
+- [x] Repositories are synchronized into PostgreSQL.
+- [x] Repeated synchronization does not create duplicates.
+- [x] Repository removal and revoked access are handled.
+- [x] GitHub API failures produce controlled errors.
+- [x] Required unit and integration tests pass.
+- [x] Lint, type-check, build, and formatting checks pass.
+- [x] Local setup instructions are documented.
+- [ ] Live GitHub App and production-cookie smoke test.
+- [ ] FP-003C frontend connection screen.

@@ -6,6 +6,9 @@ import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/configure-app.js';
 import { DATABASE_CONFIG } from '../src/database/database.config.js';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
+import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { identityConfig, githubConfig } from './identity.fixture.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -16,6 +19,10 @@ describe('AppController (e2e)', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
+      .overrideProvider(IDENTITY_CONFIG)
+      .useValue(identityConfig)
+      .overrideProvider(GITHUB_CONFIG)
+      .useValue(githubConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url: 'postgresql://unused/unused' })
       .overrideProvider(PrismaService)

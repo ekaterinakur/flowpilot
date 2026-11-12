@@ -1,7 +1,7 @@
 # FlowPilot — System Architecture
 
 **Status:** Initial design  
-**Last updated:** 2026-10-28
+**Last updated:** 2026-11-12
 
 ## 1. Overview
 
@@ -15,9 +15,9 @@ GitHub Actions CI. PostgreSQL/Prisma infrastructure, DatabaseModule, and HealthM
 are implemented. The API exposes `/api`, database-independent `/api/health`, and
 database readiness at `/api/health/ready`. FP-003A adds the initial identity/GitHub
 schema, meaningful migration, validated GitHub configuration and an injectable Octokit
-adapter. Authentication flows, session services, installation linking, persisted
-repository synchronization, frontend connections, shared contracts and workers remain
-planned.
+adapter. FP-003B implements backend OAuth/session services, installation authorization,
+and synchronous persisted repository synchronization. Frontend connections, shared
+contracts and workers remain planned.
 
 ## 2. Technology Stack
 
@@ -115,7 +115,18 @@ Implemented:
 - HealthModule: queries connectivity through PrismaService and exposes readiness.
 - GitHubApiModule: validated App credentials, Octokit App/user requests, PKCE code
   exchange, installation token caching and bounded paginated discovery. It has no
-  controllers and is deliberately not wired into AppModule until the identity checkpoint.
+  controllers and is used by the identity and connection modules.
+- IdentityModule: browser-bound PKCE OAuth, single-use persisted attempts, immutable
+  GitHub user identities, personal workspaces, encrypted credentials, sessions and guards.
+- GitHubConnectionModule: workspace ownership, fresh GitHub installation authorization,
+  transactional repository snapshots and local disconnect.
+
+Within GitHubConnectionModule, GitHubConnectionService owns workspace checks and
+persistence/synchronization; GitHubInstallationAuthorizationService owns fresh GitHub
+identity and installation authority checks. Connection response contracts and pure
+mappers stay in the GitHub module. Identity cookie helpers, token utilities and the
+sanitizing exception filter have separate files; shared contracts live beside their
+owning feature rather than in a global types directory.
 
 Prisma and its generated ESM client remain inside `apps/api`. The pool has bounded
 connection and query timeouts and disconnects through Nest lifecycle hooks. HTTP startup
@@ -129,13 +140,63 @@ an explicit setup/CI step. The first meaningful migration creates User, Workspac
 Session, OAuthAttempt, GitHubInstallation and Repository. A user owns at most one
 workspace; an installation belongs to one workspace; repositories are unique within
 their installation. Numeric GitHub IDs use PostgreSQL BIGINT and decimal strings at
-the adapter boundary. Sessions and OAuth attempts are storage models only in FP-003A;
-no session management, hashing, encryption or authorization service exists yet.
+the adapter boundary. FP-003B reuses these models without introducing a new migration.
+OAuth state and browser nonces are random 256-bit values stored as SHA-256 hashes.
+Valid attempts are atomically deleted before code exchange (including denial/failure).
+Browser binding cookies are named per state so unrelated callbacks and out-of-order
+responses cannot clear newer bindings. The controller clears only the consumed attempt's
+cookie; a new start retires known older binding cookies. Session-bound callbacks must
+consume the expected, unexpired previous session inside the replacement transaction.
+Concurrent logout prevents replacement if it consumes that session first; an insert
+failure rolls back the consumption.
+PKCE verifiers and user access tokens use AES-256-GCM with record-bound authenticated
+context and a stable environment-provided key. Session tokens are opaque, stored only
+as SHA-256 hashes, and rotated after login. Session expiry is the earlier of seven days
+and GitHub token expiry. Refresh tokens are not persisted; expiry requires another login.
+HttpOnly/SameSite=Lax cookies become Secure with `__Host-` names in production.
+Mutation guards require a fixed frontend Origin plus `X-FlowPilot-CSRF: 1`; CORS permits
+only that credentialed origin. OAuth callbacks use state/browser binding and always
+redirect successful login to the configured frontend URL. Production requires HTTPS
+and a common frontend/API hostname. Health endpoints remain public and independent of
+GitHub availability, but startup validates GitHub/identity configuration.
+
+OAuth starts are limited synchronously before database work to ten per socket peer and
+fifty per process per fixed minute. The process-local map is capped at 10,000 peers;
+expired-bucket pruning is capped at 100 per request. Client-supplied forwarding headers
+cannot reset quotas. Proxy deployments share the proxy's peer bucket and need trusted
+client-aware edge limits; quotas reset on restart and are not shared between instances.
+Accepted starts coalesce expired-attempt cleanup, at most once per minute per process.
+Cleanup selects at most 100 IDs using the existing `expiresAt` index and deletes only
+those IDs if still expired. There is no unbounded purge, new migration, timer or worker;
+idle processes do no cleanup, and large backlogs drain across subsequent intervals.
+Separate instances may duplicate batch selection, but cannot delete unexpired records.
+
+Adapter errors distinguish user, App, installation and OAuth credentials internally.
+Only a confirmed user-token 401 invalidates the FlowPilot session. App/installation
+authentication failures return a sanitized 502, preserving the session; App token-mint
+failures also preserve installation status. Rate limits, network failures and unrelated
+errors do not invalidate sessions. Credential provenance is not added to public payloads.
 
 The App requests Metadata read and Organization Members read. The organization-owner
-verification endpoint accepts GitHub App user access tokens with Members read. Future
-linking must verify active/admin membership, matching account/user IDs, and user access
+verification endpoint accepts GitHub App user access tokens with Members read.
+Linking verifies active/admin membership, matching account/user IDs, and user access
 to that installation. The adapter supplies facts; it does not grant workspace access.
+Local workspace ownership is enforced before external calls. Installation claims are
+globally unique and cannot move across workspaces without disconnecting. Protected reads
+and synchronization revalidate GitHub identity/access; revoked/suspended connections deny
+repository access. Local disconnect deliberately requires only local authorization so it
+works during GitHub outages and removes that installation's snapshots with cascading deletes.
+
+Repository synchronization reserves `syncVersion` before fetching all pages and revalidates
+authorization before publishing a single transaction. A conditional version update takes
+the installation row lock before repository upserts/removals. Newer requests invalidate
+older snapshots even when the newer request fails; the last successfully published
+snapshot remains intact. Disconnect/reconnect changes the local UUID, preventing stale
+work from recreating a disconnected installation. Renames/restoration use stable GitHub
+IDs and soft removal timestamps. No queue, worker, webhook or frontend is introduced.
+GitHub authorization and a database commit cannot be atomic across systems; the checks
+minimize that race. Large synchronous snapshots and unused expired-session housekeeping are
+explicit follow-ups; no scheduler or encryption-key ring is included in this checkpoint.
 
 Octokit auth-app coerces installation IDs to Number, so token minting uses its JWT-signed
 REST client with exact string IDs and a bounded in-memory cache. Explicit REST pagination
@@ -152,8 +213,6 @@ See README for registration, token handling, and checkpoint boundaries.
 
 Planned:
 
-- IdentityModule
-- GitHubModule
 - WorkflowsModule
 - AgentsModule
 - RepairsModule

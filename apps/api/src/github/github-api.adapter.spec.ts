@@ -587,6 +587,55 @@ describe('GitHub API adapter (real Octokit, mocked HTTP transport)', () => {
     expect(transport).toHaveBeenCalledOnce();
   });
 
+  it.each(['identity', 'membership', 'installations'] as const)(
+    'labels confirmed user-token rejection from %s',
+    async (operation) => {
+      transport.mockResolvedValueOnce(response({}, 401));
+      const request =
+        operation === 'identity'
+          ? adapter.getAuthenticatedUser('ghu_fixture')
+          : operation === 'membership'
+            ? adapter.getOrganizationMembership('ghu_fixture', 'example')
+            : adapter.listUserInstallations('ghu_fixture');
+      await expect(request).rejects.toMatchObject({ code: 'UNAUTHORIZED', credentialType: 'user' });
+    },
+  );
+  it.each(['metadata', 'mint'] as const)(
+    'labels App JWT rejection during %s',
+    async (operation) => {
+      transport.mockResolvedValueOnce(response({}, 401));
+      const request =
+        operation === 'metadata'
+          ? adapter.getInstallation('456')
+          : adapter.getInstallationToken('456');
+      await expect(request).rejects.toMatchObject({ code: 'UNAUTHORIZED', credentialType: 'app' });
+    },
+  );
+  it('labels installation-token rejection after its bounded refresh', async () => {
+    transport
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(response({}, 401))
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(response({}, 401));
+    await expect(adapter.listInstallationRepositories('456')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      credentialType: 'installation',
+    });
+  });
+  it('keeps App mint failures distinct during repository discovery', async () => {
+    transport.mockResolvedValueOnce(response({}, 401));
+    await expect(adapter.listInstallationRepositories('456')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      credentialType: 'app',
+    });
+  });
+  it('labels OAuth exchange rejection separately from user-token rejection', async () => {
+    transport.mockResolvedValueOnce(response({ error: 'bad_verification_code' }));
+    await expect(
+      adapter.exchangeUserCode('code', 'v'.repeat(43), 'http://localhost/callback'),
+    ).rejects.toMatchObject({ code: 'UNAUTHORIZED', credentialType: 'oauth' });
+  });
+
   it('recognizes primary rate limits using response headers', async () => {
     transport.mockResolvedValueOnce(
       response({}, 403, {
