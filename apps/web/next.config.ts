@@ -1,7 +1,16 @@
 import type { NextConfig } from 'next';
+import { apiOrigin, loadWebEnvironment } from './config/web.config';
+
+loadWebEnvironment();
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  logging: {
+    // OAuth callback queries contain short-lived credentials; omit these development access logs.
+    incomingRequests: { ignore: [/^\/api\/auth\/github(?:\/callback)?(?:\?|$)/] },
+  },
+  async rewrites() {
+    return [{ source: '/api/:path*', destination: `${apiOrigin()}/api/:path*` }];
+  },
   experimental: {
     agentFeedback: true,
     agentUpgrade: 'security',

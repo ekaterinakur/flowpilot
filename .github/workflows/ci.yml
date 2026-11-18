@@ -10,12 +10,13 @@ permissions:
 jobs:
   checks:
     name: Verify monorepo
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 supports Ubuntu 24.04, but not 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -43,6 +44,12 @@ jobs:
         run: pnpm test
       - name: Database integration tests
         run: pnpm test:integration
+      - name: Install browser for frontend tests
+        run: pnpm --filter web exec playwright install --with-deps chromium
+      - name: Frontend browser tests
+        run: pnpm --filter web test:e2e
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
       - name: Build
         run: pnpm build
       - name: Stop isolated PostgreSQL

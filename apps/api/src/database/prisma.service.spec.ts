@@ -24,7 +24,7 @@ describe('PrismaService lifecycle', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     await expect(service.onModuleInit()).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledOnce();
-    expect(warn.mock.calls.flat().join(' ')).not.toContain('private');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private');
   });
 
   it('rechecks connectivity after a failure instead of caching an unhealthy result', async () => {

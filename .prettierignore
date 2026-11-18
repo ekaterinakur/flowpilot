@@ -4,6 +4,8 @@ dist
 out
 build
 coverage
+playwright-report
+test-results
 pnpm-lock.yaml
 *.tsbuildinfo
 next-env.d.ts

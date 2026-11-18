@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../dist/frontend-test",
+    "rootDir": "..",
+    "incremental": false
+  },
+  "include": ["../src/**/*.ts", "./frontend-server.ts"],
+  "exclude": ["../node_modules", "../dist", "../src/**/*.spec.ts"]
+}

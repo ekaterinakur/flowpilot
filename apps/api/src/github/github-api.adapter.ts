@@ -1,12 +1,13 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit } from '@octokit/rest';
 import { z } from 'zod';
 import { getLinkTarget } from '../common/http/link-header.js';
 import { createTimeoutSignal } from '../common/http/timed-fetch.js';
 import { recordOrEmpty } from '../common/utils/record.util.js';
+import { requestContext } from '../common/logging/request-context.js';
 import { GITHUB_CONFIG, type GitHubConfig } from './github.config.js';
-import { GitHubApiError } from './github-api.error.js';
+import { GitHubApiError, type GitHubCredentialType } from './github-api.error.js';
 import {
   appSchema,
   credentialSchema,
@@ -26,10 +27,23 @@ import {
 
 export const GITHUB_FETCH = Symbol('GITHUB_FETCH');
 const GITHUB_API_VERSION = '2026-03-10';
+const REQUEST_TIMEOUT_MS = 5_000;
+const LISTING_TIMEOUT_MS = 30_000;
+
+type GitHubOperation =
+  | 'getApp'
+  | 'getInstallation'
+  | 'getAuthenticatedUser'
+  | 'exchangeUserCode'
+  | 'getOrganizationMembership'
+  | 'listUserInstallations'
+  | 'createInstallationToken'
+  | 'listInstallationRepositories';
 const quietLog = { debug() {}, info() {}, warn() {}, error() {} };
 
 @Injectable()
 export class GitHubApiAdapter {
+  private readonly logger = new Logger(GitHubApiAdapter.name);
   private appClient: Octokit;
   private readonly tokens = new Map<string, GitHubInstallationToken>();
   private readonly pendingTokens = new Map<string, Promise<GitHubInstallationToken>>();
@@ -52,8 +66,10 @@ export class GitHubApiAdapter {
       headers: { 'X-GitHub-Api-Version': GITHUB_API_VERSION },
     });
     client.hook.wrap('request', async (request, options) => {
-      const signal = createTimeoutSignal(5_000, options.request.signal);
-      options.request.signal = signal;
+      const signal = createTimeoutSignal(REQUEST_TIMEOUT_MS, options.request.signal);
+      // Octokit can share request defaults between calls. Replace the nested
+      // options so this deadline cannot poison later or concurrent requests.
+      options.request = { ...options.request, signal };
       try {
         const response = await request(options);
         // Octokit may swallow response-body read errors, including aborts.
@@ -84,14 +100,14 @@ export class GitHubApiAdapter {
   }
 
   async getApp(): Promise<z.output<typeof appSchema>> {
-    return this.run(async () =>
+    return this.run('getApp', 'app', async () =>
       this.parse(appSchema, (await this.appClient.request('GET /app')).data),
     );
   }
 
   async getInstallation(installationId: string): Promise<GitHubInstallation> {
     const id = this.input(githubIdSchema, installationId);
-    return this.run(async () =>
+    return this.run('getInstallation', 'app', async () =>
       this.parse(
         installationSchema,
         (await this.appClient.request(`GET /app/installations/${id}`)).data,
@@ -101,7 +117,9 @@ export class GitHubApiAdapter {
 
   async getAuthenticatedUser(userAccessToken: string): Promise<z.output<typeof userSchema>> {
     const client = this.client({ auth: this.input(credentialSchema, userAccessToken) });
-    return this.run(async () => this.parse(userSchema, (await client.request('GET /user')).data));
+    return this.run('getAuthenticatedUser', 'user', async () =>
+      this.parse(userSchema, (await client.request('GET /user')).data),
+    );
   }
 
   // Protocol exchange only. State, browser binding, sessions and redirect handling belong to FP-003B.
@@ -111,7 +129,7 @@ export class GitHubApiAdapter {
     redirectUri: string,
   ): Promise<z.output<typeof userTokenSchema>> {
     const input = this.input(userCodeInputSchema, { code, verifier, redirectUri });
-    return this.run(async () => {
+    return this.run('exchangeUserCode', 'oauth', async () => {
       const response = await this.client().request(
         'POST https://github.com/login/oauth/access_token',
         {
@@ -123,7 +141,8 @@ export class GitHubApiAdapter {
           redirect_uri: input.redirectUri,
         },
       );
-      if (recordOrEmpty(response.data).error) throw new GitHubApiError('UNAUTHORIZED');
+      if (recordOrEmpty(response.data).error)
+        throw new GitHubApiError('UNAUTHORIZED', undefined, 'oauth');
       // Refresh tokens are deliberately not returned or persisted in this MVP.
       return this.parse(userTokenSchema, response.data);
     });
@@ -135,7 +154,7 @@ export class GitHubApiAdapter {
   ): Promise<z.output<typeof membershipSchema>> {
     const client = this.client({ auth: this.input(credentialSchema, userAccessToken) });
     const org = this.input(organizationNameSchema, organization);
-    return this.run(async () =>
+    return this.run('getOrganizationMembership', 'user', async () =>
       this.parse(
         membershipSchema,
         (await client.request('GET /user/memberships/orgs/{org}', { org })).data,
@@ -145,13 +164,13 @@ export class GitHubApiAdapter {
 
   async listUserInstallations(userAccessToken: string): Promise<GitHubInstallation[]> {
     const client = this.client({ auth: this.input(credentialSchema, userAccessToken) });
-    return this.run(() =>
+    return this.run('listUserInstallations', 'user', () =>
       this.paginate(
         client,
         '/user/installations',
         'installations',
         installationSchema,
-        AbortSignal.timeout(30_000),
+        AbortSignal.timeout(LISTING_TIMEOUT_MS),
       ),
     );
   }
@@ -171,26 +190,33 @@ export class GitHubApiAdapter {
     if (pending) return this.waitForToken(pending, signal);
     if (this.pendingTokens.size >= 100) throw new GitHubApiError('UNAVAILABLE');
     const version = this.authenticationVersion;
-    const promise: Promise<GitHubInstallationToken> = this.run(async () => {
-      // auth-app 8.3.1 coerces installationId through Number. Keep the exact string in this REST URL.
-      const { data } = await this.appClient.request(`POST /app/installations/${id}/access_tokens`, {
-        permissions: { metadata: 'read' },
-      });
-      const raw = recordOrEmpty(data);
-      const token = this.parse(installationTokenSchema, {
-        token: raw.token,
-        expiresAt: raw.expires_at,
-      });
-      if (Date.parse(token.expiresAt) <= Date.now()) throw new GitHubApiError('INVALID_RESPONSE');
-      if (version === this.authenticationVersion) {
-        if (this.tokens.size >= 100) {
-          const oldest = this.tokens.keys().next().value;
-          if (oldest !== undefined) this.tokens.delete(oldest);
+    const promise: Promise<GitHubInstallationToken> = this.run(
+      'createInstallationToken',
+      'app',
+      async () => {
+        // auth-app 8.3.1 coerces installationId through Number. Keep the exact string in this REST URL.
+        const { data } = await this.appClient.request(
+          `POST /app/installations/${id}/access_tokens`,
+          {
+            permissions: { metadata: 'read' },
+          },
+        );
+        const raw = recordOrEmpty(data);
+        const token = this.parse(installationTokenSchema, {
+          token: raw.token,
+          expiresAt: raw.expires_at,
+        });
+        if (Date.parse(token.expiresAt) <= Date.now()) throw new GitHubApiError('INVALID_RESPONSE');
+        if (version === this.authenticationVersion) {
+          if (this.tokens.size >= 100) {
+            const oldest = this.tokens.keys().next().value;
+            if (oldest !== undefined) this.tokens.delete(oldest);
+          }
+          this.tokens.set(id, token);
         }
-        this.tokens.set(id, token);
-      }
-      return token;
-    }).finally(() => {
+        return token;
+      },
+    ).finally(() => {
       if (this.pendingTokens.get(id) === promise) this.pendingTokens.delete(id);
     });
     this.pendingTokens.set(id, promise);
@@ -223,12 +249,12 @@ export class GitHubApiAdapter {
 
   async listInstallationRepositories(installationId: string): Promise<GitHubRepository[]> {
     const id = this.input(githubIdSchema, installationId);
-    const signal = AbortSignal.timeout(30_000);
+    const signal = AbortSignal.timeout(LISTING_TIMEOUT_MS);
     // Retry the entire listing once, so a failed page never returns a partial snapshot.
     for (let attempt = 0; attempt < 2; attempt++) {
       const { token } = await this.getInstallationToken(id, attempt === 1, signal);
       try {
-        return await this.run(async () => {
+        return await this.run('listInstallationRepositories', 'installation', async () => {
           return this.paginate(
             this.client({ auth: token }),
             '/installation/repositories',
@@ -243,7 +269,7 @@ export class GitHubApiAdapter {
         }
       }
     }
-    throw new GitHubApiError('UNAUTHORIZED');
+    throw new GitHubApiError('UNAUTHORIZED', undefined, 'installation');
   }
 
   private async paginate<S extends z.ZodType>(
@@ -297,43 +323,77 @@ export class GitHubApiAdapter {
     return result.data;
   }
 
-  private async run<T>(operation: () => Promise<T>): Promise<T> {
+  private async run<T>(
+    name: GitHubOperation,
+    credentialType: GitHubCredentialType,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const started = performance.now();
+    let failure: GitHubApiError | undefined;
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof GitHubApiError) throw error;
-      const failure = recordOrEmpty(error);
-      if (failure.cause instanceof GitHubApiError) throw failure.cause;
+      failure = this.normalizeError(error, credentialType);
+      throw failure;
+    } finally {
+      // Explicit fields only: SDK errors can contain tokens, request bodies and URLs.
+      const entry = {
+        event: 'github.operation',
+        requestId: requestContext.getStore()?.requestId,
+        operation: name,
+        credentialType,
+        outcome: failure ? 'failure' : 'success',
+        errorCode: failure?.code,
+        durationMs: Math.round((performance.now() - started) * 100) / 100,
+        requestTimeoutMs: REQUEST_TIMEOUT_MS,
+        ...(['listUserInstallations', 'listInstallationRepositories'].includes(name)
+          ? { listingTimeoutMs: LISTING_TIMEOUT_MS }
+          : {}),
+      };
       if (
-        [failure.name, recordOrEmpty(failure.cause).name].some(
-          (name) => name === 'AbortError' || name === 'TimeoutError',
-        )
-      ) {
-        throw new GitHubApiError('TIMEOUT');
-      }
-      const status = failure.status;
-      const response = recordOrEmpty(failure.response);
-      const headers = recordOrEmpty(response.headers);
-      const message = recordOrEmpty(response.data).message;
-      if (
-        status === 429 ||
-        (status === 403 &&
-          (headers['x-ratelimit-remaining'] === '0' ||
-            headers['retry-after'] ||
-            (typeof message === 'string' && /rate limit/i.test(message))))
-      ) {
-        const retry = Number(headers['retry-after']);
-        const reset = Number(headers['x-ratelimit-reset']) - Math.floor(Date.now() / 1000);
-        const seconds = Number.isFinite(retry) && retry > 0 ? retry : reset;
-        throw new GitHubApiError(
-          'RATE_LIMITED',
-          Math.min(86400, Math.max(1, Math.ceil(Number.isFinite(seconds) ? seconds : 60))),
-        );
-      }
-      if (status === 401) throw new GitHubApiError('UNAUTHORIZED');
-      if (status === 403) throw new GitHubApiError('FORBIDDEN');
-      if (status === 404) throw new GitHubApiError('NOT_FOUND');
-      throw new GitHubApiError('UNAVAILABLE');
+        failure &&
+        (['TIMEOUT', 'UNAVAILABLE', 'INVALID_RESPONSE', 'INVALID_INPUT'].includes(failure.code) ||
+          (failure.code === 'UNAUTHORIZED' && credentialType === 'app'))
+      )
+        this.logger.error(entry);
+      else if (failure) this.logger.warn(entry);
+      else this.logger.debug(entry);
     }
+  }
+
+  private normalizeError(error: unknown, credentialType: GitHubCredentialType): GitHubApiError {
+    if (error instanceof GitHubApiError) return error;
+    const failure = recordOrEmpty(error);
+    if (failure.cause instanceof GitHubApiError) return failure.cause;
+    if (
+      [failure.name, recordOrEmpty(failure.cause).name].some(
+        (name) => name === 'AbortError' || name === 'TimeoutError',
+      )
+    )
+      return new GitHubApiError('TIMEOUT');
+    const status = failure.status;
+    const response = recordOrEmpty(failure.response);
+    const headers = recordOrEmpty(response.headers);
+    const message = recordOrEmpty(response.data).message;
+    if (
+      status === 429 ||
+      (status === 403 &&
+        (headers['x-ratelimit-remaining'] === '0' ||
+          headers['retry-after'] ||
+          (typeof message === 'string' && /rate limit/i.test(message))))
+    ) {
+      const retry = Number(headers['retry-after']);
+      const reset = Number(headers['x-ratelimit-reset']) - Math.floor(Date.now() / 1000);
+      const seconds = Number.isFinite(retry) && retry > 0 ? retry : reset;
+      return new GitHubApiError(
+        'RATE_LIMITED',
+        Math.min(86400, Math.max(1, Math.ceil(Number.isFinite(seconds) ? seconds : 60))),
+        credentialType,
+      );
+    }
+    if (status === 401) return new GitHubApiError('UNAUTHORIZED', undefined, credentialType);
+    if (status === 403) return new GitHubApiError('FORBIDDEN', undefined, credentialType);
+    if (status === 404) return new GitHubApiError('NOT_FOUND', undefined, credentialType);
+    return new GitHubApiError('UNAVAILABLE', undefined, credentialType);
   }
 }

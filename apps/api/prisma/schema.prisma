@@ -50,7 +50,7 @@ model Workspace {
   installations GitHubInstallation[]
 }
 
-// Persistence only in FP-003A. Session creation, hashing, encryption and guards follow in FP-003B.
+// Opaque browser tokens are hashed; GitHub credentials are encrypted by IdentityModule.
 model Session {
   id                       String         @id @default(uuid()) @db.Uuid
   tokenHash                String         @unique @db.Char(64)
