@@ -10,6 +10,7 @@ import {
   HttpCode,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import type { AuthSessionDto } from '@flowpilot/contracts/identity';
 import { IDENTITY_CONFIG, OAUTH_ATTEMPT_TTL_MS, type IdentityConfig } from './identity.config.js';
 import {
   cookieName,
@@ -81,7 +82,10 @@ export class IdentityController {
 
   @Get('session')
   @UseGuards(SessionGuard)
-  session(@Req() request: AuthenticatedRequest, @Res({ passthrough: true }) response: Response) {
+  session(
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ): AuthSessionDto {
     response.setHeader('Cache-Control', 'no-store');
 
     const principal = request.principal;

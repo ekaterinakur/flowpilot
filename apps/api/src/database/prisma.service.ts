@@ -32,7 +32,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     try {
       await this.$connect();
     } catch {
-      this.logger.warn('Database unavailable; the API will serve liveness but is not ready.');
+      this.logger.warn({ event: 'database.unavailable', readiness: 'down', liveness: 'up' });
     }
   }
 

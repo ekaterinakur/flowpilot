@@ -26,7 +26,8 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
-    "test:integration": "vitest run --config ./vitest.config.integration.ts"
+    "test:integration": "vitest run --config ./vitest.config.integration.ts",
+    "test:frontend-server": "tsc -p test/tsconfig.frontend.json && node dist/frontend-test/test/frontend-server.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -56,6 +57,7 @@
     "supertest": "^7.0.0",
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.2",
+    "@flowpilot/contracts": "workspace:*"
   }
 }

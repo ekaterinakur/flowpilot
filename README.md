@@ -4,8 +4,8 @@ FlowPilot is a platform for diagnosing failed GitHub Actions workflows and propo
 human-approved repairs. The repository currently contains Next.js and NestJS starter
 applications, PostgreSQL/Prisma infrastructure, shared development tooling, and the
 FP-003A schema/adapter and FP-003B backend authentication, installation authorization,
-and repository synchronization. The connection screen, background jobs, and AI execution
-remain planned.
+and repository synchronization. FP-003C adds the GitHub connection screen. Background
+jobs and AI execution remain planned.
 
 ## Prerequisites
 
@@ -65,6 +65,24 @@ An unavailable database does not prevent HTTP startup; invalid configuration doe
 The connection pool is limited to five connections, with a two-second connection/pool
 timeout, two-second server statement timeout, and 2.5-second client query timeout.
 
+## API logging
+
+The API emits JSON logs using Nest's built-in logger. Set `LOG_LEVEL` to `error`,
+`warn`, `info` (default), or `debug` in the root `.env`, then restart the API.
+`debug` includes successful GitHub operations; failures remain visible at the normal level.
+
+To investigate a failed browser request, copy its response `X-Request-ID` header from
+DevTools and find that ID in the API terminal. `github.operation` events identify the
+fixed operation name (for example, `getInstallation`), error code and elapsed milliseconds.
+`http.request` records the route template, status and total duration. Unknown application
+failures produce `application.failure`; database startup outages produce `database.unavailable`.
+Successful health probes are omitted; failed readiness checks are logged.
+
+Application events deliberately exclude callback queries, cookies, headers, bodies, tokens, raw upstream
+responses and exception messages/stacks. Request IDs are server-generated. Log collection
+and retention belong to the deployment platform; the API does not write local log files.
+The root `pnpm dev` command adds workspace prefixes around each application's output.
+
 ## Workspace structure
 
 - `apps/web`: Next.js App Router frontend.
@@ -95,19 +113,19 @@ with `--frozen-lockfile` and generating Prisma Client using the Node.js version 
 by `.nvmrc`. It starts an isolated PostgreSQL test service using ephemeral credentials,
 then stops it even when a verification step fails.
 
-| Command                         | Scope                                                                                     |
-| ------------------------------- | ----------------------------------------------------------------------------------------- |
-| `pnpm dev`                      | Starts both applications concurrently.                                                    |
-| `pnpm build`                    | Builds both applications for production.                                                  |
-| `pnpm lint`                     | Runs frontend ESLint and API Oxlint.                                                      |
-| `pnpm typecheck`                | Generates Next.js route types, then checks both applications with TypeScript.             |
-| `pnpm test`                     | Runs API unit tests followed by API end-to-end tests. The frontend has no test suite yet. |
-| `pnpm test:integration`         | Runs real PostgreSQL tests against the isolated test service.                             |
-| `pnpm db:generate`              | Generates the Prisma Client inside the API.                                               |
-| `pnpm db:deploy`                | Applies committed migrations, including the FP-003A foundation schema.                    |
-| `pnpm db:migrate --name <name>` | Creates/applies development migrations after a meaningful schema change.                  |
-| `pnpm format`                   | Formats supported repository files using the root Prettier configuration.                 |
-| `pnpm format:check`             | Checks repository formatting without changing files.                                      |
+| Command                         | Scope                                                                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                      | Starts both applications concurrently.                                                                        |
+| `pnpm build`                    | Builds both applications for production.                                                                      |
+| `pnpm lint`                     | Runs frontend ESLint and API Oxlint.                                                                          |
+| `pnpm typecheck`                | Generates Next.js route types, then checks both applications with TypeScript.                                 |
+| `pnpm test`                     | Runs API unit tests followed by API end-to-end tests. Also runs frontend API-client/configuration unit tests. |
+| `pnpm test:integration`         | Runs real PostgreSQL tests against the isolated test service.                                                 |
+| `pnpm db:generate`              | Generates the Prisma Client inside the API.                                                                   |
+| `pnpm db:deploy`                | Applies committed migrations, including the FP-003A foundation schema.                                        |
+| `pnpm db:migrate --name <name>` | Creates/applies development migrations after a meaningful schema change.                                      |
+| `pnpm format`                   | Formats supported repository files using the root Prettier configuration.                                     |
+| `pnpm format:check`             | Checks repository formatting without changing files.                                                          |
 
 Unit and HTTP end-to-end tests run without PostgreSQL or `.env`, using injected database
 configuration and a mocked connectivity provider. They preserve the production `/api`
@@ -155,7 +173,7 @@ a shadow database; the local Compose role supports this. CI and deployments use
 `IdentityModule` and `GitHubConnectionModule` use the injectable `GitHubApiModule`.
 API startup validates GitHub and identity credentials without calling GitHub. Health
 routes remain unauthenticated and do not call GitHub. Automated tests inject fixtures
-instead of reading real credentials. The Next.js connection screen is deferred to FP-003C.
+instead of reading real credentials. FP-003C adds the Next.js connection screen at `/connections/github`.
 
 For a development GitHub App:
 
@@ -169,15 +187,15 @@ For a development GitHub App:
 3. Install the App on selected repositories in a development account/organization.
    Approve the Members read permission on existing organization installations too.
    Leave device flow disabled and enable expiring user access tokens. Configure OAuth
-   the authorization callback to `http://localhost:3001/api/auth/github/callback`.
+   the authorization callback to `http://localhost:3000/api/auth/github/callback`.
    A setup callback or webhook URL is not needed: users explicitly discover and connect
    an already installed App through authenticated backend endpoints.
-4. Set `FRONTEND_URL=http://localhost:3000` and `GITHUB_CALLBACK_URL` to that exact
+4. Set `FRONTEND_URL=http://localhost:3000/connections/github` and `GITHUB_CALLBACK_URL` to that exact
    callback. Set `TOKEN_ENCRYPTION_KEY_BASE64` using `openssl rand -base64 32`.
    Keep the key stable across restarts and instances. Production requires HTTPS and
    the same hostname for frontend/API (for example, route `/api` through the same host).
    Local development uses the same hostname on ports 3000/3001; do not mix localhost
-   with 127.0.0.1. No `GITHUB_APP_SLUG` setting is required by these backend endpoints.
+   with 127.0.0.1. Set `GITHUB_APP_SLUG` to the App’s public slug to enable the frontend installation link. Set `API_ORIGIN=http://localhost:3001` for the server-side Next.js proxy; neither value needs a `NEXT_PUBLIC_` prefix.
 
 `GET /user/memberships/orgs/{org}` explicitly supports GitHub App **user access tokens**
 with Members read permission. An installation token cannot replace the user token for
@@ -225,7 +243,7 @@ GitHub IDs in request/response bodies are decimal strings.
 | GET    | `/workspaces/:workspaceId/github/installations`                              | Lists local connections with fresh GitHub authorization/status checks.                            |
 | POST   | `/workspaces/:workspaceId/github/installations`                              | Connects an installation using `{ "githubInstallationId": "123" }`.                               |
 | POST   | `/workspaces/:workspaceId/github/installations/:installationId/sync`         | Synchronizes a complete repository snapshot.                                                      |
-| GET    | `/workspaces/:workspaceId/github/installations/:installationId/repositories` | Returns active repositories after fresh authorization.                                            |
+| GET    | `/workspaces/:workspaceId/github/installations/:installationId/repositories` | Returns a cursor page of active repositories after fresh authorization.                           |
 | DELETE | `/workspaces/:workspaceId/github/installations/:installationId`              | Disconnects locally and removes its repository snapshots.                                         |
 
 Navigate a browser to `/api/auth/github` to sign in. OAuth errors return sanitized
@@ -288,6 +306,63 @@ periodic housekeeping before a public rollout. Encryption-key rotation currently
 requires deleting old sessions and signing in again; there is no key ring or token refresh.
 Live GitHub App registration, organization-policy/SAML behavior and production HTTPS cookies
 still require a real-environment smoke test.
+
+### GitHub connections frontend (FP-003C)
+
+Open <http://localhost:3000/connections/github>. The root route redirects there.
+Next.js reads the root `.env` as a fallback after its own environment files. Requests
+use same-origin `/api` URLs and browser-managed HttpOnly cookies; mutations include
+`X-FlowPilot-CSRF: 1`. The general rewrite forwards to the server-only `API_ORIGIN`.
+Restart/rebuild the frontend after changing its proxy destination or App slug. Do not
+put GitHub credentials, database URLs, or the encryption key in `NEXT_PUBLIC_` variables.
+
+Register `http://localhost:3000/api/auth/github/callback` as the GitHub authorization
+callback and set `FRONTEND_URL=http://localhost:3000/connections/github`. The callback
+now enters through Next.js, including in production behind HTTPS. OAuth navigation
+handlers preserve Nest’s redirects and all Set-Cookie headers, but redirect sanitized
+failure statuses to the connection screen. Backend state, PKCE, session rotation and
+authorization remain authoritative. Existing direct API callback registrations can
+still work on the same hostname, but bypass the frontend error screen.
+Next.js development access logs omit OAuth paths. Deployment proxy/access logs must
+also omit callback query strings containing authorization codes and state.
+
+Sign in, discover eligible installations, connect one, then open its repositories and
+synchronize. The App installation link opens GitHub in a new tab; return and discover
+after installation. No installation callback parameter links an account. Organization
+installations require the backend’s verified active/admin membership check. Disconnect
+asks for confirmation and removes only FlowPilot’s local connection/snapshot, leaving
+the GitHub App installed. Expiry and user-token 401s remove protected UI; other errors
+preserve the session. Failed repository synchronization preserves the displayed snapshot.
+
+Repository listing accepts `?limit=20&cursor=...` and returns
+`{ items: GitHubRepositoryDto[], nextCursor: string | null }`. The limit defaults to 20
+and is capped at 100; omit the cursor for the first page. Invalid parameters or a cursor
+for another installation return 400. Each page revalidates GitHub authorization.
+The UI uses Previous/Next with cursor history and session-scoped page caches, without a
+total-count query. Successful synchronization invalidates all pages, refreshes the first
+page and resets navigation; failed synchronization preserves the previous pages.
+Ordering uses stable local repository IDs and the existing database index. Pages do not
+freeze a snapshot across concurrent synchronization from another client; synchronization
+still fetches all GitHub pages before publishing atomically. Public DTOs are shared through
+the type-only `@flowpilot/contracts` workspace package; Prisma remains API-only.
+
+```sh
+pnpm --filter web test
+# Requires the configured isolated PostgreSQL service on port 5433.
+docker compose -f compose.test.yml up -d --wait
+pnpm --filter web test:e2e
+# For environments without Chrome:
+pnpm --filter web exec playwright install chromium
+PLAYWRIGHT_CHANNEL=chromium pnpm --filter web test:e2e
+```
+
+Browser tests start Next.js on 3100 and the real Nest app on 3101 with the existing strict
+`TEST_DATABASE_URL` guard, meaningful migrations, an ephemeral encryption key, and mocked
+GitHub transport only. They verify the rewrite, OAuth navigation and HttpOnly cookies,
+CSRF, discovery/connect/sync/disconnect/logout, pagination and UI failures in Chrome.
+Fixture cleanup deletes only its generated user and cascaded records. Unit tests run in
+`pnpm test`; CI also installs Chromium and runs the browser suite. Live GitHub authorization,
+organization policy/SAML and production Secure cookies still need manual smoke testing.
 
 To run an individual application or suite:
 

@@ -12,6 +12,7 @@ import { GitHubApiError } from '../src/github/github-api.error.js';
 import { GitHubConnectionService } from '../src/github/github-connection.service.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
 import type { GitHubInstallation, GitHubRepository } from '../src/github/github.schemas.js';
+import type { GitHubRepositoryPage } from '@flowpilot/contracts/github';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
 import { SessionService } from '../src/identity/session.service.js';
 import type { SessionPrincipal } from '../src/identity/session.types.js';
@@ -278,9 +279,9 @@ describe('Installation authorization and synchronization (isolated PostgreSQL)',
     remote.account = { id: githubId(), login: 'organization', type: 'Organization' };
     const value = await connected();
     await connections.sync(principal, principal.workspaceId, value.id);
-    expect(await connections.repositories(principal, principal.workspaceId, value.id)).toHaveLength(
-      1,
-    );
+    expect(
+      (await connections.repositories(principal, principal.workspaceId, value.id)).items,
+    ).toHaveLength(1);
     github.getOrganizationMembership.mockResolvedValue({
       state: 'active',
       role: 'member',
@@ -321,6 +322,118 @@ describe('Installation authorization and synchronization (isolated PostgreSQL)',
       (await connections.discover(principal, principal.workspaceId)).installations,
     ).toHaveLength(1);
   });
+  it('bounds repository pages, preserves ordering and excludes soft-removed repositories', async () => {
+    const value = await connected();
+    await prisma.repository.createMany({
+      data: Array.from({ length: 106 }, (_, index) => ({
+        installationId: value.id,
+        githubRepositoryId: BigInt(index + 1),
+        owner: 'owner',
+        name: `repo-${index}`,
+        fullName: `owner/repo-${index}`,
+        isPrivate: true,
+        removedAt: index === 105 ? new Date() : null,
+      })),
+    });
+    const url = `${path()}/${value.id}/repositories`;
+    const get = (query = '') =>
+      request(app.getHttpServer())
+        .get(`${url}${query}`)
+        .set('Cookie', `flowpilot_session=${rawSession}`)
+        .expect(200);
+    expect((await get()).body.items).toHaveLength(20);
+    const maximum = await get('?limit=100');
+    expect(maximum.body.items).toHaveLength(100);
+    expect(maximum.body.nextCursor).toEqual(expect.any(String));
+    const expected = await prisma.repository.findMany({
+      where: { installationId: value.id, removedAt: null },
+      orderBy: { id: 'asc' },
+    });
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const response = await get(`?limit=40${cursor ? `&cursor=${cursor}` : ''}`);
+      const page = response.body as GitHubRepositoryPage;
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(page.items.length).toBeLessThanOrEqual(40);
+      ids.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(ids).toEqual(expected.map((item) => item.id));
+    expect(new Set(ids).size).toBe(105);
+    expect((await get()).body).toEqual((await get()).body);
+  });
+
+  it('continues after a removed cursor row, and handles exact and empty final pages', async () => {
+    const value = await connected();
+    const url = `${path()}/${value.id}/repositories`;
+    const get = (query = '') =>
+      request(app.getHttpServer())
+        .get(`${url}${query}`)
+        .set('Cookie', `flowpilot_session=${rawSession}`)
+        .expect(200);
+    expect((await get()).body).toEqual({ items: [], nextCursor: null });
+    github.listInstallationRepositories.mockResolvedValue([repository('1'), repository('2')]);
+    await connections.sync(principal, principal.workspaceId, value.id);
+    const exact = await get('?limit=2');
+    expect(exact.body.items).toHaveLength(2);
+    expect(exact.body.nextCursor).toBeNull();
+    const first = (await get('?limit=1')).body as GitHubRepositoryPage;
+    await prisma.repository.delete({ where: { id: first.items[0].id } });
+    const next = (await get(`?limit=1&cursor=${first.nextCursor}`)).body as GitHubRepositoryPage;
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0].id).not.toBe(first.items[0].id);
+    expect(next.nextCursor).toBeNull();
+  });
+
+  it('rejects invalid query parameters and cursors before GitHub requests', async () => {
+    const value = await connected();
+    github.getInstallation.mockClear();
+    for (const query of [
+      'limit=0',
+      'limit=101',
+      'limit=-1',
+      'limit=1.5',
+      'limit=1&limit=2',
+      'cursor=',
+      'cursor=not-json',
+      'cursor=abc&cursor=def',
+      'extra=1',
+      `cursor=${'a'.repeat(513)}`,
+      `cursor=${Buffer.from(JSON.stringify({ installationId: value.id, id: 'not-a-uuid' })).toString('base64url')}`,
+    ]) {
+      await request(app.getHttpServer())
+        .get(`${path()}/${value.id}/repositories?${query}`)
+        .set('Cookie', `flowpilot_session=${rawSession}`)
+        .expect(400);
+    }
+    expect(github.getInstallation).not.toHaveBeenCalled();
+  });
+
+  it('binds cursors to an installation and preserves workspace isolation on later pages', async () => {
+    const value = await connected();
+    github.listInstallationRepositories.mockResolvedValue([repository('1'), repository('2')]);
+    await connections.sync(principal, principal.workspaceId, value.id);
+    const response = await request(app.getHttpServer())
+      .get(`${path()}/${value.id}/repositories?limit=1`)
+      .set('Cookie', `flowpilot_session=${rawSession}`)
+      .expect(200);
+    const { nextCursor } = response.body as GitHubRepositoryPage;
+    remote.id = githubId();
+    const second = await connected();
+    const other = await owner();
+    github.getInstallation.mockClear();
+    await request(app.getHttpServer())
+      .get(`${path()}/${second.id}/repositories?cursor=${nextCursor}`)
+      .set('Cookie', `flowpilot_session=${rawSession}`)
+      .expect(400);
+    await request(app.getHttpServer())
+      .get(`${path()}/${value.id}/repositories?cursor=${nextCursor}`)
+      .set('Cookie', `flowpilot_session=${other.raw}`)
+      .expect(404);
+    expect(github.getInstallation).not.toHaveBeenCalled();
+  });
+
   it('upserts idempotently and handles repository renames, removal and restoration', async () => {
     const value = await connected();
     await connections.sync(principal, principal.workspaceId, value.id);

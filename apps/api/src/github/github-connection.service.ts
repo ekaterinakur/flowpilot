@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -14,17 +15,18 @@ import { GitHubApiError } from './github-api.error.js';
 import {
   toInstallationDto,
   toInstallationMetadata,
-  toRepositoryDto,
+  toRepositoryPage,
 } from './github-connection.mapper.js';
 import type {
   GitHubInstallationDiscovery,
   GitHubInstallationDto,
-  GitHubRepositoryDto,
+  GitHubRepositoryPage,
   GitHubRepositorySyncResult,
-} from './github-connection.types.js';
+} from '@flowpilot/contracts/github';
 import { GitHubInstallationAuthorizationService } from './github-installation-authorization.service.js';
 import { InstallationUnavailableError } from './github-installation-unavailable.error.js';
 import type { GitHubRepository } from './github.schemas.js';
+import type { RepositoryPageQuery } from './github-connection.schemas.js';
 
 @Injectable()
 export class GitHubConnectionService {
@@ -203,17 +205,26 @@ export class GitHubConnectionService {
     principal: SessionPrincipal,
     workspaceId: string,
     id: string,
-  ): Promise<GitHubRepositoryDto[]> {
+    query: RepositoryPageQuery = { limit: 20 },
+  ): Promise<GitHubRepositoryPage> {
     const stored = await this.owned(principal, workspaceId, id);
+    if (query.cursor && query.cursor.installationId !== id)
+      throw new BadRequestException('Invalid repository cursor.');
     if (stored.status !== 'ACTIVE')
       throw new ForbiddenException('GitHub installation access is unavailable.');
     await this.authorization.authorize(principal, String(stored.githubInstallationId), stored);
     const current = await this.prisma.gitHubInstallation.findFirst({
       where: { id, workspaceId, status: 'ACTIVE' },
-      include: { repositories: { where: { removedAt: null }, orderBy: { id: 'asc' } } },
+      include: {
+        repositories: {
+          where: { removedAt: null, ...(query.cursor ? { id: { gt: query.cursor.id } } : {}) },
+          orderBy: { id: 'asc' },
+          take: query.limit + 1,
+        },
+      },
     });
     if (!current) throw new NotFoundException('Installation not found.');
-    return current.repositories.map(toRepositoryDto);
+    return toRepositoryPage(id, current.repositories, query.limit);
   }
 
   async disconnect(principal: SessionPrincipal, workspaceId: string, id: string): Promise<void> {

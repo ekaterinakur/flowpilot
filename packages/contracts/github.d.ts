@@ -1,15 +1,8 @@
-import type {
-  GitHubAccountType,
-  InstallationStatus,
-  RepositorySelection,
-} from '../generated/prisma/client.js';
-import type { GitHubInstallation } from './github.schemas.js';
-
 export interface DiscoveredGitHubInstallation {
   readonly githubInstallationId: string;
   readonly accountId: string;
   readonly accountLogin: string;
-  readonly accountType: GitHubInstallation['account']['type'];
+  readonly accountType: 'User' | 'Organization';
 }
 
 export interface GitHubInstallationDiscovery {
@@ -21,9 +14,9 @@ export interface GitHubInstallationDto {
   readonly githubInstallationId: string;
   readonly accountId: string;
   readonly accountLogin: string;
-  readonly accountType: GitHubAccountType;
-  readonly status: InstallationStatus;
-  readonly repositorySelection: RepositorySelection;
+  readonly accountType: 'USER' | 'ORGANIZATION';
+  readonly status: 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+  readonly repositorySelection: 'ALL' | 'SELECTED';
   readonly lastSyncedAt: string | null;
 }
 
@@ -35,6 +28,11 @@ export interface GitHubRepositoryDto {
   readonly fullName: string;
   readonly defaultBranch: string | null;
   readonly isPrivate: boolean;
+}
+
+export interface GitHubRepositoryPage {
+  readonly items: GitHubRepositoryDto[];
+  readonly nextCursor: string | null;
 }
 
 export interface GitHubRepositorySyncResult {

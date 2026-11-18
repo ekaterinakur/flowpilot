@@ -57,6 +57,26 @@ FlowPilot is an AI-powered platform for diagnosing and repairing failed CI workf
 - Prefer direct imports. Avoid circular dependencies, duplicate contract definitions, forwarding
   wrappers, and barrel files added solely to hide file organization.
 
+## Logging
+
+- Use Nest's `Logger` with the existing JSON logger configuration for backend application logs.
+  Avoid ad hoc `console.*` calls or additional logging dependencies without a concrete need.
+- Emit structured events with stable event and operation names, durations, and sanitized error
+  codes. Include the existing `requestContext` request ID when available; preserve the
+  server-generated `X-Request-ID` response header and use route templates instead of raw URLs.
+- Log explicit safe fields. Never spread request, response, database, or SDK error objects into
+  logs. Never log credentials, tokens, keys, cookies, authorization headers, request bodies,
+  query strings, OAuth codes/state/verifiers, or unsanitized error messages and stacks.
+- Use debug for successful upstream operations, info for routine completed requests, warn for
+  expected denials, rate limits, and aborted requests, and error for timeouts, unavailable
+  dependencies, and unexpected failures. Suppress successful health probes while retaining failures.
+- Keep request summaries at the existing HTTP boundary and upstream diagnostics in their adapters.
+  Avoid duplicate failure events across layers; retain distinct events that aid diagnosis.
+- When changing logging paths, test request correlation, error classification, and exclusion of
+  sensitive data. Keep public error responses sanitized independently of operational logs.
+- Follow the API logging guidance in `README.md` and `docs/architecture.md`. Log collection,
+  retention, and external transports belong to deployment configuration.
+
 ## Documentation
 
 - Read `docs/architecture.md` before making architectural changes.

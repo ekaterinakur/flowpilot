@@ -1,6 +1,6 @@
 # FP-003: GitHub App Integration
 
-**Status:** FP-003A and FP-003B backend implemented; FP-003B awaiting review
+**Status:** FP-003A/B backend and FP-003C frontend implemented; FP-003C awaiting review
 
 **Priority:** High  
 **Branch:** `feat/fp-003-github-integration`
@@ -16,12 +16,11 @@ Integrate FlowPilot with GitHub using a GitHub App, enabling authorized users to
   and OAuth-attempt models are storage only; no session lifecycle is implemented.
 - **FP-003B:** OAuth/session services and controllers, installation authorization/linking,
   and transactional repository synchronization (moved into this checkpoint by request).
-- **FP-003C:** Minimal frontend connection screen; not started.
+- **FP-003C:** GitHub connections frontend, same-origin proxy, shared public DTOs and browser tests.
 
-Stop for review after FP-003B. Members read plus a GitHub App user token supports
+Stop for review after FP-003C. Members read plus a GitHub App user token supports
 the organization-membership endpoint; FP-003B enforces active/admin and matching IDs.
-App installation access alone does not establish ownership. The frontend and a live
-GitHub App smoke test remain outside automated backend verification.
+App installation access alone does not establish ownership. A live GitHub App smoke test remains outside automated verification.
 
 ### FP-003A verification
 
@@ -106,7 +105,7 @@ one synchronization test composes the real Octokit paginator with the persistenc
 Tests cover replay/denial/expiry, session rotation/logout, CSRF, ownership and cross-workspace
 denial, renamed/removed/restored repositories, partial pages, SQL rollback and concurrent
 sync/disconnect/reconnect. No new migration or dependency is needed. No live GitHub App
-or hosted CI run has been performed; the frontend is not implemented.
+or hosted CI run has been performed. Frontend verification is recorded separately below.
 
 ## Acceptance criteria (backend verified with mocked GitHub transport)
 
@@ -139,4 +138,45 @@ migration, frontend, queue or worker was added by these corrections.
 - [x] Lint, type-check, build, and formatting checks pass.
 - [x] Local setup instructions are documented.
 - [ ] Live GitHub App and production-cookie smoke test.
-- [ ] FP-003C frontend connection screen.
+- [x] FP-003C frontend connection screen.
+
+## FP-003C scope and verification
+
+Implemented `/connections/github`, typed same-origin API integration, OAuth navigation/error
+bridging, sign-in/logout/expiry, installation discovery/connection/status/disconnect, manual
+repository synchronization and accessible server cursor pagination. Backend authentication and
+authorization behavior is unchanged. Public response types now live in a type-only contracts
+workspace. NextAuth, queues, workers, workflow ingestion and AI are not included.
+
+The repository endpoint returns `{ items, nextCursor }`, accepting an optional cursor and a
+validated limit (default 20, maximum 100). Previous/Next navigation uses server pages and
+resets after successful synchronization. Existing authorization checks and atomic full
+GitHub snapshot synchronization are preserved. Installation creation
+opens GitHub and requires explicit discovery/connection afterward. The root example environment
+now points the fixed OAuth callback and frontend URL at the Next.js origin.
+
+Unit coverage includes all required HTTP errors, CSRF request headers, exact paths/payloads,
+configuration, cookie forwarding and sanitized OAuth failures. Browser coverage uses the real
+Next/Nest/PostgreSQL stack with mocked GitHub transport. Live GitHub user consent, installation
+changes, organization-owner policy/SAML and production Secure cookies require manual verification;
+no live GitHub mutations or hosted CI run is claimed. The local `.env` must provide a stable
+`TOKEN_ENCRYPTION_KEY_BASE64` before real sign-in; tests use an ephemeral fixture key.
+
+Verified on 2026-11-13 with Node.js 24.22.0:
+
+- `pnpm format`, `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` passed.
+- `pnpm test` passed twice: 161 API unit tests, 5 API HTTP tests, and 20 frontend unit tests per run.
+- `pnpm test:integration` passed all 89 real PostgreSQL integration tests.
+- `pnpm --filter web test:e2e` passed all 13 Chrome tests, including the real
+  Next/Nest/PostgreSQL cookie, OAuth, CSRF and connection lifecycle with mocked GitHub.
+- `pnpm build` passed for both applications. Desktop/mobile screenshots were inspected;
+  generated browser reports and screenshots are ignored.
+
+CI now installs Chromium and runs the browser suite. Hosted CI was not triggered.
+
+Cursor pagination follow-up verified on 2026-11-17: formatting, lint, type checking,
+43 frontend unit tests, 161 API unit tests, 5 API HTTP tests, 93 isolated PostgreSQL
+integration tests, 19 browser tests and both production builds passed. Earlier integration
+runs had database/timing failures; the final standalone run passed without weakening checks.
+Next.js interrupted the first browser/build runs with its existing security upgrade notice;
+both passed on retry. No migration or dependency was added. Live GitHub remains untested.

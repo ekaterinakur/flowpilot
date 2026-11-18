@@ -6,7 +6,8 @@ import type {
   DiscoveredGitHubInstallation,
   GitHubInstallationDto,
   GitHubRepositoryDto,
-} from './github-connection.types.js';
+  GitHubRepositoryPage,
+} from '@flowpilot/contracts/github';
 import type { GitHubInstallation } from './github.schemas.js';
 
 export function toInstallationDto(value: StoredInstallation): GitHubInstallationDto {
@@ -53,5 +54,21 @@ export function toRepositoryDto(value: Repository): GitHubRepositoryDto {
     fullName: value.fullName,
     defaultBranch: value.defaultBranch,
     isPrivate: value.isPrivate,
+  };
+}
+
+export function toRepositoryPage(
+  installationId: string,
+  repositories: Repository[],
+  limit: number,
+): GitHubRepositoryPage {
+  const items = repositories.slice(0, limit).map(toRepositoryDto);
+  const last = items.at(-1);
+  return {
+    items,
+    nextCursor:
+      repositories.length > limit && last
+        ? Buffer.from(JSON.stringify({ installationId, id: last.id })).toString('base64url')
+        : null,
   };
 }

@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { Test } from '@nestjs/testing';
+import { Logger } from '@nestjs/common';
+import { requestContext } from '../common/logging/request-context.js';
 import { GitHubApiAdapter, GITHUB_FETCH } from './github-api.adapter.js';
 import { GitHubApiModule } from './github-api.module.js';
 import { GITHUB_CONFIG } from './github.config.js';
@@ -71,14 +73,83 @@ function useFakeAbortTimeouts(): void {
 describe('GitHub API adapter (real Octokit, mocked HTTP transport)', () => {
   let transport: ReturnType<typeof vi.fn<typeof globalThis.fetch>>;
   let adapter: GitHubApiAdapter;
+  const warnLog = vi.fn();
+  const debugLog = vi.fn();
+  const errorLog = vi.fn();
 
   beforeEach(() => {
+    warnLog.mockClear();
+    debugLog.mockClear();
+    errorLog.mockClear();
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(warnLog);
+    vi.spyOn(Logger.prototype, 'debug').mockImplementation(debugLog);
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(errorLog);
     transport = vi.fn<typeof globalThis.fetch>();
     adapter = new GitHubApiAdapter(config, transport);
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('correlates a timeout with its operation and never logs credentials or raw SDK details', async () => {
+    transport.mockRejectedValue(new DOMException('secret-raw-error', 'TimeoutError'));
+    await expect(
+      requestContext.run({ requestId: 'request-one' }, () =>
+        adapter.getAuthenticatedUser('secret-user-token'),
+      ),
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(errorLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'github.operation',
+        operation: 'getAuthenticatedUser',
+        requestId: 'request-one',
+        credentialType: 'user',
+        errorCode: 'TIMEOUT',
+        outcome: 'failure',
+        requestTimeoutMs: 5000,
+        durationMs: expect.any(Number),
+      }),
+    );
+    expect(JSON.stringify(errorLog.mock.calls)).not.toMatch(
+      /secret-|BEGIN PRIVATE KEY|authorization/,
+    );
+  });
+
+  it('logs successful operations only at debug level without logging response contents', async () => {
+    transport.mockResolvedValue(response({ id: 123, slug: 'secret-app-slug' }));
+    await adapter.getApp();
+    expect(warnLog).not.toHaveBeenCalled();
+    expect(debugLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'github.operation',
+        operation: 'getApp',
+        outcome: 'success',
+      }),
+    );
+    expect(JSON.stringify(debugLog.mock.calls)).not.toContain('secret-app-slug');
+  });
+
+  it('excludes nested SDK request and response details from failure logs', async () => {
+    transport.mockRejectedValue(
+      Object.assign(new Error('secret-sdk-message'), {
+        status: 500,
+        request: { headers: { authorization: 'secret-jwt' }, body: 'secret-client-secret' },
+        response: {
+          data: { message: 'secret-upstream-message' },
+          headers: { 'set-cookie': 'secret-cookie' },
+        },
+      }),
+    );
+    await expect(adapter.getApp()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(errorLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'github.operation',
+        operation: 'getApp',
+        errorCode: 'UNAVAILABLE',
+      }),
+    );
+    expect(JSON.stringify(errorLog.mock.calls)).not.toMatch(/secret-|authorization|set-cookie/);
   });
 
   it('can be injected without starting OAuth routes or making startup API calls', async () => {
@@ -684,6 +755,49 @@ describe('GitHub API adapter (real Octokit, mocked HTTP transport)', () => {
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
     await vi.advanceTimersByTimeAsync(5_000);
     await assertion;
+  });
+
+  it('gives reused App client requests independent timeout signals', async () => {
+    useFakeAbortTimeouts();
+    transport.mockImplementation(async () => response(installation));
+    await expect(adapter.getInstallation('456')).resolves.toMatchObject({ id: '456' });
+    const firstSignal = transport.mock.calls[0][1]?.signal;
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(firstSignal?.aborted).toBe(true);
+    await expect(adapter.getInstallation('456')).resolves.toMatchObject({ id: '456' });
+    const secondSignal = transport.mock.calls[1][1]?.signal;
+    expect(secondSignal).not.toBe(firstSignal);
+    expect(secondSignal?.aborted).toBe(false);
+  });
+
+  it('keeps concurrent App requests independent and gives a later request its full deadline', async () => {
+    useFakeAbortTimeouts();
+    transport.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('aborted', 'AbortError')),
+            { once: true },
+          );
+        }),
+    );
+    const first = expect(adapter.getInstallation('456')).rejects.toMatchObject({
+      code: 'TIMEOUT',
+    });
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1), { interval: 0 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = expect(adapter.getInstallation('457')).rejects.toMatchObject({
+      code: 'TIMEOUT',
+    });
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2), { interval: 0 });
+    await vi.advanceTimersByTimeAsync(4_000);
+    await first;
+    expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(transport.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
   });
 
   it.each([200, 401, 429])(

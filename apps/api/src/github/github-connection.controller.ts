@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UseFilters,
@@ -23,6 +24,7 @@ import {
   workspaceSchema,
   installationParamsSchema,
   connectSchema,
+  repositoryPageQuerySchema,
 } from './github-connection.schemas.js';
 
 function input<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
@@ -79,11 +81,17 @@ export class GitHubConnectionController {
   repositories(
     @Req() request: AuthenticatedRequest,
     @Param() params: unknown,
+    @Query() query: unknown,
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader('Cache-Control', 'no-store');
     const { workspaceId, installationId } = input(installationParamsSchema, params);
-    return this.connections.repositories(request.principal, workspaceId, installationId);
+    return this.connections.repositories(
+      request.principal,
+      workspaceId,
+      installationId,
+      input(repositoryPageQuerySchema, query),
+    );
   }
 
   @Delete(':installationId')

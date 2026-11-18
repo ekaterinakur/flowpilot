@@ -1,0 +1,13 @@
+{
+  "name": "@flowpilot/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    "./github": {
+      "types": "./github.d.ts"
+    },
+    "./identity": {
+      "types": "./identity.d.ts"
+    }
+  }
+}

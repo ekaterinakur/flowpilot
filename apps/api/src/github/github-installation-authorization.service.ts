@@ -9,7 +9,7 @@ import { toDiscoveredInstallationDto } from './github-connection.mapper.js';
 import type {
   DiscoveredGitHubInstallation,
   GitHubInstallationDiscovery,
-} from './github-connection.types.js';
+} from '@flowpilot/contracts/github';
 import { InstallationUnavailableError } from './github-installation-unavailable.error.js';
 import { GITHUB_CONFIG, type GitHubConfig } from './github.config.js';
 import type { GitHubInstallation } from './github.schemas.js';
