@@ -8,6 +8,8 @@ import { DATABASE_CONFIG } from '../src/database/database.config.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { GITHUB_WEBHOOK_CONFIG } from '../src/github/webhooks/github-webhook.config.js';
+import { webhookConfig } from './workflow.fixture.js';
 import { identityConfig, githubConfig } from './identity.fixture.js';
 import { SessionService } from '../src/identity/session.service.js';
 
@@ -33,6 +35,8 @@ describe('AppController (e2e)', () => {
       .useValue(identityConfig)
       .overrideProvider(GITHUB_CONFIG)
       .useValue(githubConfig)
+      .overrideProvider(GITHUB_WEBHOOK_CONFIG)
+      .useValue(webhookConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url: 'postgresql://unused/unused' })
       .overrideProvider(PrismaService)

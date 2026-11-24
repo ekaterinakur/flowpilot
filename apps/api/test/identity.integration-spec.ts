@@ -10,6 +10,8 @@ import { PrismaService } from '../src/database/prisma.service.js';
 import { GitHubApiAdapter } from '../src/github/github-api.adapter.js';
 import { GitHubApiError } from '../src/github/github-api.error.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { GITHUB_WEBHOOK_CONFIG } from '../src/github/webhooks/github-webhook.config.js';
+import { webhookConfig } from './workflow.fixture.js';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
 import { CredentialService } from '../src/identity/credential.service.js';
 import { tokenHash, randomToken } from '../src/identity/token.util.js';
@@ -44,6 +46,8 @@ describe('GitHub identity HTTP lifecycle (isolated PostgreSQL)', () => {
   ): Promise<INestApplication<App>> {
     const url = assertTestDatabaseUrl(process.env.DATABASE_URL);
     const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(GITHUB_WEBHOOK_CONFIG)
+      .useValue(webhookConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url })
       .overrideProvider(IDENTITY_CONFIG)
