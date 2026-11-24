@@ -11,6 +11,8 @@ import { GitHubApiAdapter } from '../src/github/github-api.adapter.js';
 import { GitHubApiError } from '../src/github/github-api.error.js';
 import { GitHubConnectionService } from '../src/github/github-connection.service.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { GITHUB_WEBHOOK_CONFIG } from '../src/github/webhooks/github-webhook.config.js';
+import { webhookConfig } from './workflow.fixture.js';
 import type { GitHubInstallation, GitHubRepository } from '../src/github/github.schemas.js';
 import type { GitHubRepositoryPage } from '@flowpilot/contracts/github';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
@@ -84,6 +86,8 @@ describe('Installation authorization and synchronization (isolated PostgreSQL)',
   beforeAll(async () => {
     const url = assertTestDatabaseUrl(process.env.DATABASE_URL);
     const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(GITHUB_WEBHOOK_CONFIG)
+      .useValue(webhookConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url })
       .overrideProvider(IDENTITY_CONFIG)

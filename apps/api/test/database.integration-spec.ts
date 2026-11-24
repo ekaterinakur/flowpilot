@@ -10,6 +10,8 @@ import { assertTestDatabaseUrl } from './database-target.js';
 import { deployTestMigrations } from './database.setup.js';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { GITHUB_WEBHOOK_CONFIG } from '../src/github/webhooks/github-webhook.config.js';
+import { webhookConfig } from './workflow.fixture.js';
 import { identityConfig, githubConfig } from './identity.fixture.js';
 
 describe('PostgreSQL foundation', () => {
@@ -25,6 +27,8 @@ describe('PostgreSQL foundation', () => {
       .useValue(identityConfig)
       .overrideProvider(GITHUB_CONFIG)
       .useValue(githubConfig)
+      .overrideProvider(GITHUB_WEBHOOK_CONFIG)
+      .useValue(webhookConfig)
       .overrideProvider(DATABASE_CONFIG)
       .useValue({ url })
       .compile();
@@ -59,9 +63,14 @@ describe('PostgreSQL foundation', () => {
     expect(tables.map((table) => table.table_name).sort()).toEqual([
       'GitHubInstallation',
       'OAuthAttempt',
+      'OutboxMessage',
       'Repository',
       'Session',
       'User',
+      'WebhookDelivery',
+      'WorkflowJob',
+      'WorkflowLog',
+      'WorkflowRun',
       'Workspace',
     ]);
     const migrations = await prisma.$queryRaw<
@@ -69,9 +78,13 @@ describe('PostgreSQL foundation', () => {
     >`
       SELECT migration_name, finished_at FROM "_prisma_migrations" ORDER BY migration_name
     `;
-    expect(migrations).toHaveLength(1);
+    expect(migrations).toHaveLength(3);
     expect(migrations[0].migration_name).toContain('github_app_foundation');
     expect(migrations[0].finished_at).not.toBeNull();
+    expect(migrations[1].migration_name).toBe('20261120000000_workflow_ingestion');
+    expect(migrations[1].finished_at).not.toBeNull();
+    expect(migrations[2].migration_name).toBe('20261120000001_webhook_cascade_constraints');
+    expect(migrations[2].finished_at).not.toBeNull();
   });
 
   it('reports real database readiness and preserves liveness', async () => {

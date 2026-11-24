@@ -12,6 +12,8 @@ import { DATABASE_CONFIG } from '../src/database/database.config.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { GitHubApiAdapter } from '../src/github/github-api.adapter.js';
 import { GITHUB_CONFIG } from '../src/github/github.config.js';
+import { GITHUB_WEBHOOK_CONFIG } from '../src/github/webhooks/github-webhook.config.js';
+import { webhookConfig } from './workflow.fixture.js';
 import { IDENTITY_CONFIG } from '../src/identity/identity.config.js';
 import { assertTestDatabaseUrl } from './database-target.js';
 
@@ -61,6 +63,8 @@ const github = {
   clearAuthenticationCache() {},
 };
 const module = await Test.createTestingModule({ imports: [AppModule] })
+  .overrideProvider(GITHUB_WEBHOOK_CONFIG)
+  .useValue(webhookConfig)
   .overrideProvider(DATABASE_CONFIG)
   .useValue({ url })
   .overrideProvider(IDENTITY_CONFIG)

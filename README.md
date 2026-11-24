@@ -4,7 +4,8 @@ FlowPilot is a platform for diagnosing failed GitHub Actions workflows and propo
 human-approved repairs. The repository currently contains Next.js and NestJS starter
 applications, PostgreSQL/Prisma infrastructure, shared development tooling, and the
 FP-003A schema/adapter and FP-003B backend authentication, installation authorization,
-and repository synchronization. FP-003C adds the GitHub connection screen. Background
+and repository synchronization. FP-003C adds the GitHub connection screen. FP-004A adds
+signed webhook intake and a PostgreSQL outbox foundation. Background
 jobs and AI execution remain planned.
 
 ## Prerequisites
@@ -32,7 +33,7 @@ Run all workspace commands from the repository root:
 cp .env.example .env
 # Generate two separate passwords with `openssl rand -hex 24`.
 # Fill in POSTGRES_PASSWORD and TEST_POSTGRES_PASSWORD, and the matching URLs in .env.
-# Configure the GitHub App, fixed frontend/callback URLs, and encryption key below.
+# Configure the GitHub App, fixed frontend/callback URLs, encryption key, and webhook secret below.
 pnpm install --frozen-lockfile
 pnpm db:generate
 docker compose up -d --wait
@@ -52,7 +53,7 @@ Linting, tests, and other commands do not regenerate the client automatically.
 Both applications run in watch mode. Stop them with Ctrl+C. The API port defaults to
 3001 and can be changed using `PORT`. The API requires a valid `DATABASE_URL`; the
 frontend requires no environment configuration. The API also requires GitHub App and
-identity configuration described below; Redis is not needed. Environment files are read from the repository root regardless of the
+identity and webhook configuration described below; Redis is not needed. Environment files are read from the repository root regardless of the
 application working directory. Existing process environment variables take precedence.
 
 The development database uses a named volume and a loopback-only port (5432 by default).
@@ -168,6 +169,50 @@ committed with their model changes. `db:migrate` is for development only and may
 a shadow database; the local Compose role supports this. CI and deployments use
 `db:deploy`. The API never applies migrations automatically during startup.
 
+### GitHub webhook foundation (FP-004A)
+
+Set `GITHUB_WEBHOOK_SECRET` in the ignored root `.env` before starting the API.
+Generate a dedicated random value with `openssl rand -hex 32`; the validator accepts
+32–1024 bytes without whitespace. Do not reuse an OAuth client secret or commit it.
+API startup validates the secret without contacting GitHub. Existing App permissions
+and subscriptions are unchanged; Actions-read approval and live webhook activation
+belong to FP-004C.
+
+`POST /api/webhooks/github` accepts at most 1 MiB of uncompressed UTF-8 JSON. A
+route-specific raw parser preserves the bytes while other endpoints retain Nest's
+ordinary JSON parsing. HMAC-SHA256 verification precedes JSON decoding and database
+access. Large integer IDs are decoded without Number rounding. The receiver accepts
+`workflow_run/completed` failures and timeouts for existing, active, synchronized
+repositories. It never creates installations/repositories or calls GitHub.
+
+Acceptance commits delivery metadata, a unique run attempt and one `PENDING` outbox
+message together. Responses are `202` for new work, `200` for accepted duplicates/ignored events,
+`400` for malformed signed input, `401` for invalid signatures, `409` for conflicting
+delivery-ID reuse, `413` for oversized bodies, `415` for unsupported content, and `503`
+for persistence failure. `ping` and unsupported signed events are recorded without
+storing their bodies. Valid signed malformed payloads retain only rejection metadata
+and a digest; repeated rejected deliveries continue returning `400`.
+
+Ignored unknown-repository deliveries can be explicitly redelivered after repository
+synchronization. Accepted duplicates never reset processing, including after local
+disconnect. Events older than 30 days are ignored. Installation/repository/run row
+locks and cascading foreign keys serialize acceptance with disconnect; a follow-up
+migration defers delivery-reference checks until commit so multiple `SET NULL` cascade
+paths retain a valid tombstone.
+
+There is no dispatcher, Redis, worker, Actions API collection, encryption implementation,
+or failure-history UI yet. Outbox records remain pending until FP-004B/C. Do not enable
+production traffic at this checkpoint. Delivery/history retention indexes are present;
+bounded cleanup and seven-day encrypted log retention are future worker responsibilities.
+GitHub does not automatically redeliver failed deliveries; unaccepted events require
+manual redelivery. The local database is the only authorization check during intake;
+fresh remote checks will occur before collection and protected history reads in FP-004C.
+
+After pulling this schema change, run `pnpm db:generate` and `pnpm db:deploy`.
+The two additive FP-004A migrations create the five foundation tables and correct
+delivery cascade timing; neither resets existing data. Integration tests use only the
+existing guarded PostgreSQL service at port 5433 and need no Redis or GitHub credentials.
+
 ### GitHub authentication and connection backend (FP-003A/B)
 
 `IdentityModule` and `GitHubConnectionModule` use the injectable `GitHubApiModule`.
@@ -179,7 +224,8 @@ For a development GitHub App:
 
 1. Register a GitHub App with **Repository Metadata: read** (automatic) and
    **Organization Members: read**. Leave Actions, Contents, Pull requests, Workflows,
-   and all write permissions disabled. No webhook receiver is implemented yet.
+   and all write permissions disabled for FP-004A. A webhook receiver exists, but collection
+   is not implemented; do not activate its GitHub subscription until FP-004C.
 2. Generate a client secret and an RSA private key. Store the App ID, client ID, secret,
    and base64-encoded PEM in the root ignored `.env` using the variables in `.env.example`.
    On macOS, `base64 -i /path/to/private-key.pem | tr -d '\n'` encodes the PEM; treat

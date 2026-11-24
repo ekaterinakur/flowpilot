@@ -95,6 +95,7 @@ model GitHubInstallation {
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
   repositories         Repository[]
+  webhookDeliveries    WebhookDelivery[]
 
   @@index([workspaceId])
 }
@@ -112,7 +113,179 @@ model Repository {
   removedAt          DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
+  workflowRuns       WorkflowRun[]
+  webhookDeliveries  WebhookDelivery[]
 
   @@unique([installationId, githubRepositoryId])
   @@index([installationId, removedAt, id])
+}
+
+enum WebhookDeliveryOutcome {
+  RECEIVED
+  ACCEPTED
+  IGNORED
+  REJECTED
+}
+
+enum WebhookDeliveryReason {
+  PING
+  UNSUPPORTED_EVENT
+  UNSUPPORTED_ACTION
+  UNSUPPORTED_CONCLUSION
+  UNKNOWN_INSTALLATION
+  INACTIVE_INSTALLATION
+  UNKNOWN_REPOSITORY
+  REMOVED_REPOSITORY
+  EVENT_EXPIRED
+  MALFORMED_PAYLOAD
+}
+
+enum WorkflowCollectionStatus {
+  PENDING
+  PROCESSING
+  RETRY_WAIT
+  COMPLETE
+  PARTIAL
+  FAILED
+  CANCELED
+}
+
+enum WorkflowLogStatus {
+  PENDING
+  READY
+  TRUNCATED
+  UNAVAILABLE
+  EXPIRED
+  EXCLUDED
+}
+
+enum OutboxState {
+  PENDING
+  ENQUEUED
+  PROCESSING
+  SUCCEEDED
+  DEAD
+  CANCELED
+}
+
+// Keep only delivery metadata, never the signed body or credentials.
+model WebhookDelivery {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  githubDeliveryId     String                 @unique @db.Uuid
+  event                String                 @db.VarChar(64)
+  action               String?                @db.VarChar(64)
+  bodyDigest           String                 @db.Char(64)
+  outcome              WebhookDeliveryOutcome
+  reason               WebhookDeliveryReason?
+  githubInstallationId BigInt?
+  githubRepositoryId   BigInt?
+  installationId       String?                @db.Uuid
+  installation         GitHubInstallation?    @relation(fields: [installationId], references: [id], onDelete: SetNull)
+  repositoryId         String?                @db.Uuid
+  repository           Repository?            @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  workflowRunId        String?                @db.Uuid
+  workflowRun          WorkflowRun?           @relation(fields: [workflowRunId], references: [id], onDelete: SetNull)
+  receivedAt           DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  @@index([receivedAt, id])
+  @@index([installationId])
+  @@index([repositoryId])
+  @@index([workflowRunId])
+}
+
+model WorkflowRun {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  repositoryId        String                   @db.Uuid
+  repository          Repository               @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  githubRunId         BigInt
+  githubWorkflowId    BigInt
+  runAttempt          Int
+  runNumber           Int
+  name                String?                  @db.VarChar(512)
+  event               String                   @db.VarChar(64)
+  branch              String?                  @db.VarChar(255)
+  headSha             String                   @db.VarChar(64)
+  status              String                   @db.VarChar(32)
+  conclusion          String                   @db.VarChar(32)
+  githubCreatedAt     DateTime
+  githubUpdatedAt     DateTime
+  startedAt           DateTime?
+  completedAt         DateTime?
+  collectionStatus    WorkflowCollectionStatus @default(PENDING)
+  collectionErrorCode String?                  @db.VarChar(64)
+  firstCollectedAt    DateTime?
+  logsExpireAt        DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  jobs                WorkflowJob[]
+  outboxMessage       OutboxMessage?
+  webhookDeliveries   WebhookDelivery[]
+
+  @@unique([repositoryId, githubRunId, runAttempt])
+  @@index([repositoryId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([collectionStatus, id])
+  @@index([createdAt, id])
+}
+
+model WorkflowJob {
+  id            String       @id @default(uuid()) @db.Uuid
+  workflowRunId String       @db.Uuid
+  workflowRun   WorkflowRun  @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  githubJobId   BigInt
+  name          String       @db.VarChar(512)
+  status        String       @db.VarChar(32)
+  conclusion    String?      @db.VarChar(32)
+  startedAt     DateTime?
+  completedAt   DateTime?
+  steps         Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  log           WorkflowLog?
+
+  @@unique([workflowRunId, githubJobId])
+  @@index([workflowRunId, conclusion, id])
+}
+
+// Storage foundation only. FP-004C implements bounded collection and encryption.
+model WorkflowLog {
+  id                String            @id @default(uuid()) @db.Uuid
+  workflowJobId     String            @unique @db.Uuid
+  workflowJob       WorkflowJob       @relation(fields: [workflowJobId], references: [id], onDelete: Cascade)
+  status            WorkflowLogStatus @default(PENDING)
+  contentEncrypted  Bytes?
+  retainedBytes     Int               @default(0)
+  contentDigest     String?           @db.Char(64)
+  truncated         Boolean           @default(false)
+  sourceIncomplete  Boolean           @default(false)
+  unavailableReason String?           @db.VarChar(64)
+  collectedAt       DateTime?
+  expiresAt         DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([status, expiresAt, id])
+}
+
+// Database-only handoff. No queue publisher or worker exists in FP-004A.
+model OutboxMessage {
+  id                String      @id @default(uuid()) @db.Uuid
+  workflowRunId     String      @unique @db.Uuid
+  workflowRun       WorkflowRun @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  state             OutboxState @default(PENDING)
+  generation        Int         @default(1)
+  attemptCount      Int         @default(0)
+  failureCount      Int         @default(0)
+  availableAt       DateTime    @default(now())
+  leaseToken        String?     @db.Uuid
+  leaseExpiresAt    DateTime?
+  firstAttemptAt    DateTime?
+  lastManualRetryAt DateTime?
+  lastErrorCode     String?     @db.VarChar(64)
+  finishedAt        DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@index([state, availableAt, id])
+  @@index([state, leaseExpiresAt])
 }

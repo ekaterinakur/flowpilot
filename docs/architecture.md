@@ -1,7 +1,7 @@
 # FlowPilot — System Architecture
 
 **Status:** Initial design  
-**Last updated:** 2026-11-17
+**Last updated:** 2026-11-20
 
 ## 1. Overview
 
@@ -16,7 +16,9 @@ are implemented. The API exposes `/api`, database-independent `/api/health`, and
 database readiness at `/api/health/ready`. FP-003A adds the initial identity/GitHub
 schema, meaningful migration, validated GitHub configuration and an injectable Octokit
 adapter. FP-003B implements backend OAuth/session services, installation authorization,
-and synchronous persisted repository synchronization. FP-003C implements the GitHub connection frontend and shared public DTOs; workers remain planned.
+and synchronous persisted repository synchronization. FP-003C implements the GitHub connection frontend and shared public DTOs.
+FP-004A implements signed webhook intake and durable PostgreSQL delivery/run/outbox
+acceptance; dispatchers, workers and workflow collection remain planned.
 
 ## 2. Technology Stack
 
@@ -119,6 +121,10 @@ Implemented:
   GitHub user identities, personal workspaces, encrypted credentials, sessions and guards.
 - GitHubConnectionModule: workspace ownership, fresh GitHub installation authorization,
   transactional repository snapshots and local disconnect.
+- GitHubWebhookModule: route-specific raw-body parsing, verified and validated GitHub
+  deliveries, and transactional acceptance of known repository failures.
+- OutboxModule: database-only outbox insertion inside the acceptance transaction;
+  queue publication and consumption are not implemented.
 
 Within GitHubConnectionModule, GitHubConnectionService owns workspace checks and
 persistence/synchronization; GitHubInstallationAuthorizationService owns fresh GitHub
@@ -192,7 +198,8 @@ the installation row lock before repository upserts/removals. Newer requests inv
 older snapshots even when the newer request fails; the last successfully published
 snapshot remains intact. Disconnect/reconnect changes the local UUID, preventing stale
 work from recreating a disconnected installation. Renames/restoration use stable GitHub
-IDs and soft removal timestamps. This synchronous backend flow has no queue, worker or webhook.
+IDs and soft removal timestamps. Repository synchronization remains synchronous;
+FP-004A adds webhook persistence separately, without a queue or worker.
 GitHub authorization and a database commit cannot be atomic across systems; the checks
 minimize that race. Large synchronous snapshots and unused expired-session housekeeping are
 explicit follow-ups; no scheduler or encryption-key ring is included in this checkpoint.
@@ -228,6 +235,54 @@ exclude raw URLs, query parameters, request/response bodies, cookies, headers, u
 repository identifiers, tokens, keys, raw SDK errors and exception messages/stacks.
 This is operational logging, not a durable audit trail. Logs go to stdout/stderr;
 deployment log collection, retention and fleet-wide tracing remain deployment concerns.
+
+### Webhook foundation (FP-004A)
+
+`configureApp()` mounts a 1 MiB Express raw parser only at `/api/webhooks/github`, before
+Nest's default JSON parsers. It rejects non-JSON/non-UTF-8 content types and compressed
+bodies. Other endpoints retain normal JSON parsing. The public POST endpoint uses its
+own HMAC boundary rather than browser session/CSRF guards. It verifies the exact Buffer
+against `X-Hub-Signature-256` with HMAC-SHA256 and constant-time comparison, then decodes
+UTF-8 JSON with Node 24's source-aware reviver to preserve large integer GitHub IDs.
+`GITHUB_WEBHOOK_SECRET` is required, validated separately, and never logged. Parser and
+application failures return fixed sanitized responses; raw bodies/errors are not logged.
+
+Only completed `failure`/`timed_out` workflow attempts for locally active, connected,
+nonremoved repositories create work. Signed ping/unsupported events and ineligible
+resources retain ignored metadata. Malformed signed payloads retain only rejection
+metadata/digest. Intake never calls GitHub or creates an installation/repository.
+Top-level and run repository identities must match; fork head repositories are not
+used as authorization. Events older than 30 days are ignored.
+
+One READ COMMITTED transaction reserves the unique delivery ID using ON CONFLICT,
+locks its delivery, then locks installation → repository before creating a unique
+`(repositoryId, githubRunId, runAttempt)` and its unique outbox record. Delivery IDs
+are normalized UUIDs; the body digest and event must match on reuse. Semantic duplicates
+with different delivery IDs associate with existing work without changing collection
+state. Only unknown-repository ignores can be reconsidered on explicit redelivery;
+ignored records hold no local FKs, avoiding a delivery/installation lock cycle.
+
+Disconnect uses an explicit installation lock before deleting. Repository/run/job/log
+and outbox cascades remove work; accepted delivery records survive as tombstones with
+nullable associations. Delivery FKs are DEFERRABLE INITIALLY DEFERRED to validate the
+final graph after multiple SET NULL paths have completed. They still reject dangling
+references at commit. A second additive migration establishes this constraint timing,
+without rewriting or deleting foundation data. Ordinary and concurrent cascade tests
+exercise PostgreSQL rather than mocked transactions.
+
+The five new models are WebhookDelivery, WorkflowRun, WorkflowJob, WorkflowLog and
+OutboxMessage. Only delivery, run and pending outbox rows are written by intake. Job/log
+storage, collection/queue states, lease fields, retention indexes and per-log size
+constraints are schema foundations, not implemented processing. No raw webhook bodies,
+tokens or arbitrary payload JSON are persisted. Queue data, encryption, seven-day log
+expiry, bounded 30-day delivery/90-day run cleanup and history endpoints belong to later
+checkpoints. Prisma generation and migration deployment remain explicit setup steps.
+
+HTTP acceptance is 202 only after commit; duplicates/ignores are 200; invalid input,
+signature, conflicting delivery, oversize, unsupported content and database failures
+return 400/401/409/413/415/503 respectively. A failed transaction is safe to redeliver.
+Outbox rows remain PENDING; no Redis, dispatcher, worker, remote authorization refresh
+or frontend is introduced here. Keep webhook activation deferred until FP-004C.
 
 Planned:
 

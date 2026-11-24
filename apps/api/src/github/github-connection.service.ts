@@ -230,7 +230,12 @@ export class GitHubConnectionService {
   async disconnect(principal: SessionPrincipal, workspaceId: string, id: string): Promise<void> {
     await this.owned(principal, workspaceId, id);
     // Local removal is intentionally possible when GitHub is unavailable or access has been revoked.
-    await this.prisma.gitHubInstallation.deleteMany({ where: { id, workspaceId } });
+    await this.prisma.$transaction(async (tx) => {
+      // Share intake's installation lock before cascading its published descendants.
+      await tx.$queryRaw`SELECT "id" FROM "GitHubInstallation"
+        WHERE "id" = ${id}::uuid AND "workspaceId" = ${workspaceId}::uuid FOR UPDATE`;
+      await tx.gitHubInstallation.deleteMany({ where: { id, workspaceId } });
+    });
     this.github.clearAuthenticationCache();
   }
 }
