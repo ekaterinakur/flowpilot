@@ -4,3 +4,13 @@ title = "Repository secret scanning"
 # blanket exclusion for examples or tests.
 [extend]
 useDefault = true
+
+# Reviewed placeholder from the historical NestJS starter README.
+[[allowlists]]
+description = "Historical NestJS CircleCI badge placeholder; not a credential"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["ec74d1a094675177e71af90b7644a3c4bd20d327"]
+paths = ['''^apps/api/README\.md$''']
+regexTarget = "secret"
+regexes = ['''^abc123def456$''']

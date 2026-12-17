@@ -56,6 +56,10 @@ exclusions or historical baselines. Root `.gitleaksignore` files are rejected be
 8.30.1 loads them even with an explicit ignore path; inline `gitleaks:allow` comments
 are ignored. Narrow content exceptions require a reviewed `.gitleaks.toml` change.
 
+The sole exception in `.gitleaks.toml` covers the reviewed NestJS badge placeholder
+in its original commit. Rule, commit, exact path, and full value must all match
+(`AND`). Removing the starter README content does not remove that historical finding.
+
 Missing tools, invalid policy, nonzero exits, error diagnostics, and timeouts block
 commits. Gitleaks receives full redaction, a distinct findings exit code, and a
 30-second timeout; subprocesses also have a 35-second outer limit. Raw diagnostics
@@ -127,6 +131,11 @@ The workflow calls the standalone `scripts/security/ci-scan.sh`, tested directly
 without parsing workflow YAML. For pull requests its argument is the base revision:
 policy comes from that commit, with upstream defaults only when the base has no
 policy yet. An invalid existing base policy fails. Pushes use committed HEAD policy.
+New exceptions take effect in PR CI only after maintainer review and an approved
+rollout into the trusted base branch. A policy-only PR can also fail until that
+rollout; candidate policy never substitutes for base policy. Update the PR and rerun
+against the new base revision afterward.
+
 Both local and CI scans use `--all --full-history --diff-merges=first-parent`.
 This traverses every fetched ref and emits ordinary patches for merge resolutions,
 which Gitleaks can parse. Synthetic tests prove detection of secrets introduced only

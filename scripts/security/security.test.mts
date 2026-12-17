@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { scanStaged } from './scan.mts';
+import { HISTORY_OPTIONS } from './scan-process.mts';
 
 const source = fileURLToPath(new URL('../../', import.meta.url));
 const temporaryRoot = mkdtempSync(join(tmpdir(), 'repo-security-test-'));
@@ -133,6 +134,93 @@ function scannerStub(cwd: string, body: string): string {
   chmodSync(path, 0o755);
   return path;
 }
+
+const historicalPlaceholderCommit = 'ec74d1a094675177e71af90b7644a3c4bd20d327';
+const starterPlaceholder = ['abc123', 'def456'].join('');
+const starterBadge = `https://img.shields.io/circleci/build/github/nestjs/nest/master?token=${starterPlaceholder}\n`;
+
+function fixtureException(commit: string): string {
+  const policy = readFileSync(join(source, '.gitleaks.toml'), 'utf8');
+  assert.equal(policy.split(historicalPlaceholderCommit).length, 2);
+  // Substitute only the commit selector for a disposable repository.
+  return policy.replace(historicalPlaceholderCommit, commit);
+}
+
+function nativeHistoryStatus(cwd: string, policy: string) {
+  const config = join(mkdtempSync(join(temporaryRoot, 'allowlist-')), 'policy.toml');
+  writeFileSync(config, policy);
+  return command(cwd, 'gitleaks', [
+    'git',
+    '--config',
+    config,
+    `--log-opts=${HISTORY_OPTIONS}`,
+    '--redact=100',
+    '--exit-code=10',
+    '--no-banner',
+    '--log-level=error',
+    '--ignore-gitleaks-allow',
+    '.',
+  ]).status;
+}
+
+test('historical exception requires every selector to match', () => {
+  const cases = [
+    { name: 'reviewed placeholder', expected: 0 },
+    { name: 'different commit', differentCommit: true },
+    { name: 'different value', content: `api_key = "${randomBytes(32).toString('base64url')}"\n` },
+    { name: 'value substring', content: `api_key = "prefix${starterPlaceholder}suffix"\n` },
+    { name: 'different file', path: 'apps/api/other.md' },
+    { name: 'path prefix', path: 'nested/apps/api/README.md' },
+    { name: 'path suffix', path: 'apps/api/README.md.bak' },
+    { name: 'different rule', differentRule: true },
+  ];
+  for (const {
+    name,
+    expected = 10,
+    path = 'apps/api/README.md',
+    content = starterBadge,
+    differentCommit,
+    differentRule,
+  } of cases) {
+    const cwd = fixture();
+    write(cwd, path, content);
+    git(cwd, 'add', '--', path);
+    assert.equal(commit(cwd, environment, '--no-verify').status, 0);
+    const revision = git(cwd, 'rev-parse', 'HEAD').trim();
+    let policy = fixtureException(differentCommit ? historicalPlaceholderCommit : revision);
+    if (differentRule)
+      policy += `
+[[rules]]
+id = "fixture-placeholder-rule"
+regex = '''token=(${starterPlaceholder})'''
+secretGroup = 1
+`;
+    assert.equal(nativeHistoryStatus(cwd, policy), expected, name);
+  }
+});
+
+test('historical exception needs trusted base policy and does not allow later commits', () => {
+  const cwd = fixture();
+  write(cwd, 'apps/api/README.md', starterBadge);
+  git(cwd, 'add', 'apps/api/README.md');
+  assert.equal(commit(cwd, environment, '--no-verify').status, 0);
+  const historical = git(cwd, 'rev-parse', 'HEAD').trim();
+  write(cwd, '.gitleaks.toml', fixtureException(historical));
+  git(cwd, 'add', '.gitleaks.toml');
+  assert.equal(commit(cwd).status, 0);
+  const reviewedBase = git(cwd, 'rev-parse', 'HEAD').trim();
+  assert.match(ciScan(cwd, historical).stderr, /SECRETS_FOUND/);
+  assert.equal(ciScan(cwd, reviewedBase).status, 0);
+  assert.equal(security(cwd, 'history').status, 0);
+  git(cwd, 'rm', 'apps/api/README.md');
+  assert.equal(commit(cwd).status, 0);
+  write(cwd, 'apps/api/README.md', starterBadge);
+  git(cwd, 'add', 'apps/api/README.md');
+  assert.match(commit(cwd).stderr, /SECRETS_FOUND/);
+  assert.equal(commit(cwd, environment, '--no-verify').status, 0);
+  assert.match(security(cwd, 'history').stderr, /SECRETS_FOUND/);
+  assert.match(ciScan(cwd, reviewedBase).stderr, /SECRETS_FOUND/);
+});
 
 test('clean staged content and initial commits pass; setup is explicit and idempotent', () => {
   const cwd = fixture();
