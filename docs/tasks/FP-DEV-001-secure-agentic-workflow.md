@@ -5,15 +5,15 @@
 Provide practical, reusable safeguards for human-supervised development of FlowPilot.
 This concerns repository tooling, not product functionality or production security.
 
-| Checkpoint | Deliverable                                                                                | Status                            |
-| ---------- | ------------------------------------------------------------------------------------------ | --------------------------------- |
-| A1         | Secret scanning, repository hook, independent CI, synthetic tests, and setup documentation | Implemented; activation is manual |
-| A2         | Codex permissions, execution rules, and credential isolation                               | Deferred pending a concrete need  |
-| A3         | Native lifecycle hooks                                                                     | Deferred pending a concrete need  |
-| B          | Reusable agent instructions and skills                                                     | Planned                           |
-| C          | Specialized agents and orchestration                                                       | Planned                           |
-| D          | MCP integrations                                                                           | Planned                           |
-| E          | Workflow evaluation and optimization                                                       | Planned                           |
+| Checkpoint | Deliverable                                                                                | Status                               |
+| ---------- | ------------------------------------------------------------------------------------------ | ------------------------------------ |
+| A1         | Secret scanning, repository hook, independent CI, synthetic tests, and setup documentation | Implemented; activation is manual    |
+| A2         | Native Codex permissions, execution rules, and environment filtering                       | Implemented; manual IDE verification |
+| A3         | Native lifecycle hooks                                                                     | Deferred pending a concrete need     |
+| B          | Reusable agent instructions and skills                                                     | Planned                              |
+| C          | Specialized agents and orchestration                                                       | Planned                              |
+| D          | MCP integrations                                                                           | Planned                              |
+| E          | Workflow evaluation and optimization                                                       | Planned                              |
 
 ## Reviewed simplification
 
@@ -75,8 +75,52 @@ See the development-security guide for the Git supervisor and resource limits.
 The threat model includes accidental disclosure, destructive operations, unauthorized
 Git writes, production access, prompt injection, and control modification. A1 covers
 commit/scanning safeguards only. Instructions, command matching, ignore files, and Git
-hooks are not filesystem boundaries. If technical denial of credential reads becomes
-required, revisit A2 with actual isolation rather than adding more commit-hook logic.
+hooks are not filesystem boundaries. A2 adds native execution boundaries as scoped
+below; it does not add more commit-hook logic.
+
+## A2 native configuration and acceptance
+
+The four-file A2 change adds project `.codex/config.toml` and native execution rules,
+and updates this specification and the development-security guide. Developer is the
+default with human-reviewed escalation; strict Reviewer uses CLI selection plus
+`--ask-for-approval never`. No hooks, skills, subagents, MCP, dependencies, custom
+scripts, global configuration changes, application changes, commits, or pushes are
+included.
+
+The policy restricts source writes by role, denies environment/credential paths,
+protects security controls, disables command networking, and filters inherited
+credentials while preserving Node/nvm/pnpm access. All workspace `.env*` files,
+including `.env.example` and nested environment files, are intentionally denied to
+both roles. Native deny precedence is accepted; ineffective example permissions
+are removed. Environment-file creation and modification are human-controlled.
+Agents discover requirements by reading existing config schemas/validators and
+sanitized documentation as text, without accessing env files or executing loaders.
+
+Native parsing and actual sandboxed fixture execution were checked with terminal
+CLI 0.172.0 and VS Code's bundled 0.178.0-alpha.5 backend (extension 26.1212.42035).
+Source permissions, nested env denial, denied-credential symlink access, control
+protection, filtering, tool versions, and network denial passed. Each backend also
+passed 13 native execution-rule checks. Actual VS Code session enforcement and live
+approval UI behavior are not verified; strict Reviewer is CLI-only.
+
+Finalization repeated only affected native checks: strict parsing, root/nested
+env/example denial, and denied-target symlink reads/writes. All 15 checks per
+role/backend passed, including the source-read positive control. Other previously
+verified restrictions and execution rules were not retested or weakened.
+
+Effective local policy metadata was checked with memory-only authentication and no
+credential-store queries: both backends loaded Developer and the project deny, with
+no effective `sandbox_mode` or `sandbox_workspace_write` conflict. No global settings
+were changed. The example-access blocker is resolved by the approved deny policy;
+no native implementation blockers remain. A fresh VS Code session still requires
+the manual verification documented in the security guide. Client updates or session
+overrides require rechecking the effective policy; no custom workarounds are added.
+
+Approved escalation may bypass filesystem, environment, and network protections;
+approval must never be an automatic retry. Infrastructure tests require an isolated,
+credential-free copy, synthetic configuration, and specific human review. See the
+development-security guide for the expected/actual verification matrix, client
+limitations, and remaining manual activation requirements.
 
 See [development security](../development-security.md) for setup, limitations, and reuse.
 No account provisioning, native agent hooks, skills, subagents, MCP, commits/pushes,

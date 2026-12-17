@@ -1,0 +1,36 @@
+prefix_rule(
+    pattern = ["git", ["add", "rm", "mv", "apply", "am", "commit", "push", "reset", "clean", "restore", "checkout", "switch", "merge", "rebase", "cherry-pick", "revert", "stash", "branch", "tag", "worktree", "config", "update-ref", "fetch", "pull"]],
+    decision = "prompt",
+    justification = "Git mutations require explicit human authorization.",
+    match = ["git commit -m change", "git push", "git reset --hard"],
+    not_match = ["git status", "git diff", "git log"],
+)
+
+prefix_rule(
+    pattern = [["rm", "rmdir", "chmod", "chown", "sudo", "su", "diskutil"]],
+    decision = "prompt",
+    justification = "Review destructive or privileged operations before escalation.",
+    match = ["rm -rf generated", "sudo true"],
+)
+
+prefix_rule(
+    pattern = [["docker", "kubectl", "helm", "terraform", "pulumi", "aws", "gcloud", "az", "vercel", "flyctl", "ssh", "scp", "rsync"]],
+    decision = "prompt",
+    justification = "Infrastructure, deployment, and remote access require human review.",
+    match = ["docker compose -f compose.test.yml up", "terraform apply"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", ["db:deploy", "db:migrate"]],
+    decision = "prompt",
+    justification = "Review the database target before applying migrations.",
+    match = ["pnpm db:deploy"],
+    not_match = ["pnpm db:generate", "pnpm test"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "--filter", "api", "deploy"],
+    decision = "prompt",
+    justification = "Deployment requires explicit human authorization.",
+    match = ["pnpm --filter api deploy"],
+)

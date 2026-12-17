@@ -1,0 +1,75 @@
+default_permissions = "developer"
+approval_policy = "on-request"
+approvals_reviewer = "user"
+allow_login_shell = false
+web_search = "disabled"
+
+[shell_environment_policy]
+inherit = "core"
+ignore_default_excludes = false
+
+[shell_environment_policy.filters]
+"GITHUB_*" = "exclude"
+"*PASSWORD*" = "exclude"
+"*DATABASE_URL" = "exclude"
+"REDIS_URL" = "exclude"
+"PG*" = "exclude"
+
+[shell_environment_policy.set]
+GIT_CONFIG_GLOBAL = "/dev/null"
+GIT_CONFIG_NOSYSTEM = "1"
+GIT_TERMINAL_PROMPT = "0"
+NPM_CONFIG_USERCONFIG = "/dev/null"
+NPM_CONFIG_GLOBALCONFIG = "/dev/null"
+
+[permissions.reviewer]
+description = "Read-only source; strict reviews also require CLI --ask-for-approval never."
+extends = ":read-only"
+
+[permissions.reviewer.filesystem]
+":root" = "deny"
+":minimal" = "read"
+":tmpdir" = "deny"
+":slash_tmp" = "deny"
+"~/.nvm" = "read"
+"~/.cache/node/corepack" = "read"
+"~/Library/pnpm/store" = "read"
+"/opt/homebrew" = "read"
+"/usr/local" = "read"
+"/System/Library/OpenSSL/openssl.cnf" = "read"
+
+[permissions.reviewer.filesystem.":workspace_roots"]
+"." = "read"
+".git" = "read"
+".codex" = "read"
+".agents" = "read"
+"AGENTS.md" = "read"
+".githooks" = "read"
+".gitleaks.toml" = "read"
+"scripts/security" = "read"
+".github/workflows" = "read"
+"**/.env*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.p12" = "deny"
+"**/*.pfx" = "deny"
+"**/.git-credentials" = "deny"
+"**/.netrc" = "deny"
+"**/.npmrc" = "deny"
+"**/.ssh/**" = "deny"
+"**/.aws/**" = "deny"
+"**/.kube/**" = "deny"
+
+[permissions.reviewer.network]
+enabled = false
+
+[permissions.developer]
+description = "Source editing; escalation requires human approval."
+extends = "reviewer"
+
+[permissions.developer.filesystem]
+":tmpdir" = "write"
+":slash_tmp" = "write"
+
+[permissions.developer.filesystem.":workspace_roots"]
+"." = "write"

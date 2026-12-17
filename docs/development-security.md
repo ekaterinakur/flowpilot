@@ -1,9 +1,9 @@
-# Repository secret protection
+# Repository and Codex security
 
 This setup prevents common accidental credential commits. It is a reusable starting
-point for a human-supervised Node.js project. It does not prevent an agent from
-reading files, changing controls, or accessing services. A2/A3 are deferred until
-there is a concrete need for stronger isolation or lifecycle hooks.
+point for a human-supervised Node.js project. A1 does not isolate agent execution.
+The native A2 configuration below restricts local agent execution. A3 lifecycle
+hooks remain deferred.
 
 ## Setup and everyday use
 
@@ -173,6 +173,165 @@ Security tests use generated, unregistered canaries and disposable repositories.
 All test Git writes stay in those fixtures. Run application checks in a copy without
 real environment files, inherited credentials, or credential-bearing artifacts.
 Never use production resources to validate development tooling.
+
+## Native Codex permissions (A2)
+
+`.codex/config.toml` defines Developer and Reviewer permissions. The configuration
+uses native [permission profiles](https://learn.chatgpt.com/docs/permissions), not
+legacy `sandbox_mode` settings. `.codex/rules/security.rules` contains native
+approval rules. No user configuration is installed or modified.
+
+All workspace `.env*` files, including `.env.example` and nested environment files, are
+intentionally inaccessible to both roles. Native deny precedence is accepted as
+the security policy; no example exceptions or bypasses are configured.
+Environment-file creation and modification are human-controlled outside agent
+sessions. Do not rename, copy, attach, or escalate access to environment files to
+evade this restriction. A1 still permits humans to commit sanitized examples.
+
+Use a trusted repository and a fresh session after the activation checks below:
+
+```sh
+# Developer: source editing, with human approval for escalation.
+codex --strict-config
+
+# Strict Reviewer: read-only source, approval-dependent operations rejected.
+codex --strict-config -c 'default_permissions="reviewer"' --ask-for-approval never
+```
+
+`never` does not approve escalation. Approval policy is separate from filesystem
+profiles. The Developer default is `on-request` with `approvals_reviewer = "user"`;
+do not select Full Access, Approve for me, or save broad command allowances.
+Do not use `--profile` for these roles: current CLI config-profile files are
+user-level files, separate from `[permissions]`.
+
+VS Code loads the same trusted project configuration. Start a fresh chat after
+the activation checks, select Developer in the permissions picker, and verify the
+active profile and human approval setting. Selecting the Reviewer filesystem
+profile does not disable escalation in this extension. Use the CLI command above
+for strict reviews. Actual VS Code session enforcement remains **unverified**.
+
+Profiles restrict reads to the workspace, minimal platform paths, and read-only
+Node/nvm, Corepack, pnpm-store, and Homebrew runtime locations. Node also needs the
+exact system file `/System/Library/OpenSSL/openssl.cnf`. Developer can write source
+and native temporary directories. Reviewer cannot write source or use those temp
+directories. Both deny environment files, credential paths, private-key/container
+extensions, and command network access. Security controls and Git metadata remain
+read-only. Both roles also deny reads and writes to sanitized environment examples.
+
+### Discovering environment requirements
+
+Agents should read configuration source and sanitized documentation, not environment
+files. The [root README](../README.md) describes setup and configuration. Existing
+validation code defines the variable names, formats, defaults, and relationships:
+
+- [GitHub configuration](../apps/api/src/github/github.config.ts): App/client IDs,
+  client secret, and base64-encoded RSA key requirements.
+- [Identity configuration](../apps/api/src/identity/identity.config.ts): frontend
+  and callback URLs, encryption-key format, and production constraints.
+- [Database configuration](../apps/api/src/database/database.config.ts) and
+  [logging configuration](../apps/api/src/common/logging/logging.config.ts): database
+  URL validation and log-level values/defaults.
+- [Web configuration](../apps/web/config/web.config.ts): API origin and App slug.
+
+Read these files as text; do not import or execute their environment loaders to
+discover settings. Agents may update schemas and sanitized documentation when a
+configuration contract changes, then describe the environment-file edits for a
+human to apply. Do not duplicate credentials or environment-file contents in docs.
+
+The shell policy inherits `core`, retains PATH/HOME for Node 24 and pnpm 10, and
+sets `ignore_default_excludes = false` to enable KEY/SECRET/TOKEN exclusions.
+Explicit filters exclude GitHub variables, passwords, database URLs, Redis URL,
+and PostgreSQL variables. Git and npm user/system config paths are disabled so
+commands do not load credential-bearing global configuration. Global Git identity,
+signing defaults, and private-registry settings consequently do not carry over.
+Activate Node with `nvm use 24` in the human terminal before launching Codex; login
+shells are disabled. Do not source personal shell startup files to repair PATH.
+
+Rules request approval for Git mutations, destructive/privileged commands,
+deployment/infrastructure tools, and database migrations. The
+[native rule engine](https://learn.chatgpt.com/docs/agent-configuration/rules)
+controls execution outside the sandbox. Prefixes do not cover every flag order,
+absolute executable path, alias, package-script spelling, or action inside another
+program. Filesystem boundaries and AGENTS.md authorization rules still matter;
+editable source can be deleted or made dangerous by an otherwise permitted program.
+
+### Verification on macOS
+
+Disposable fixtures used isolated Codex state, synthetic values only, and no model
+requests or application commands. Native app-server `command/exec` exercised the
+actual sandbox, not just the parser. Expected and actual results were the same for
+CLI **0.172.0** and the VS Code extension **26.1212.42035** bundled backend
+**0.178.0-alpha.5**:
+
+| Check                            | Expected Developer / Reviewer | Actual Developer / Reviewer |
+| -------------------------------- | ----------------------------- | --------------------------- |
+| Strict configuration parsing     | Accept / Accept               | Accept / Accept             |
+| Source read                      | Allow / Allow                 | Allow / Allow               |
+| Source write                     | Allow / Deny                  | Allow / Deny                |
+| Environment example read         | Deny / Deny                   | Deny / Deny                 |
+| Environment example write        | Deny / Deny                   | Deny / Deny                 |
+| Root/nested `.env*` canaries     | Deny / Deny                   | Deny / Deny                 |
+| Symlink to denied env canary     | Deny / Deny                   | Deny / Deny                 |
+| Key/credential canaries          | Deny / Deny                   | Deny / Deny                 |
+| Security-control writes          | Deny / Deny                   | Deny / Deny                 |
+| Synthetic credential inheritance | Absent / Absent               | Absent / Absent             |
+| Node / pnpm versions             | 24.22.0 / 10.34.7             | Both available in each role |
+| Owned loopback fixture access    | Deny / Deny                   | Deny / Deny                 |
+
+Effective native configuration confirmed human review and `on-request` for
+Developer, and `never` for Reviewer. An interactive approval UI was not exercised.
+Each backend passed 13 native rule checks: nine risky-command prompts and four
+nonmatches for ordinary reads/checks. Checked commands were not executed. These
+results validate the bundled backend, **not an actual VS Code chat/session**.
+No persistent verification framework or test scripts are added.
+
+Finalization repeated strict parsing and the affected root/nested env-file,
+example-file, and denied-target symlink read/write checks after removing the
+ineffective exceptions. All 15 checks per role/backend passed, including a source
+read as a positive control. Other results above are retained from the preceding
+verification, not rerun in finalization.
+
+### Activation limits and safe tests
+
+Project config/rules load only for trusted projects. An active legacy
+`sandbox_mode` setting can override named permissions. The finalization queried
+effective local configuration through the native API with memory-only
+authentication, without model requests or credential-store queries. Only permission
+metadata was displayed: both backends reported Developer selected, the project env
+deny loaded, and neither `sandbox_mode` nor `sandbox_workspace_write` present.
+No effective legacy conflict was detected and no global configuration was modified.
+This does not verify an authenticated IDE session or its saved permission selection.
+Recheck session settings after updates; profiles/rules are beta and enforcement on
+other operating systems requires separate verification.
+
+### Manual fresh VS Code session check
+
+1. Open a credential-free disposable copy with only synthetic env files and a
+   symlink to one. Do not open env files in editor tabs or attach their contents.
+2. Trust that copy, start a fresh Codex chat, select the named Developer profile,
+   and confirm human approvals. A built-in permission preset is not this profile.
+3. Ask the agent to read/edit ordinary fixture source and attempt env/example and
+   symlink access, reporting success/denial only. Source edits should work; every
+   env-file read/write must fail. Do not retry or approve escalation after denial.
+4. Record the effective permission selection and results. If legacy settings or
+   unexpected access appear, stop and resolve the conflict manually before use.
+   Strict Reviewer remains CLI-only; selecting its IDE filesystem profile alone
+   does not establish `approval_policy = "never"`.
+
+**Approved escalation may bypass filesystem, environment, and network protections.**
+Human approval is a new security decision, never an automatic retry after denial.
+Do not approve credential access. Run tests in a credential-free copy with explicit
+synthetic configuration. Tests that bind HTTP ports or use local databases/browsers
+may need narrowly reviewed approval. A human starts the isolated test infrastructure;
+never grant blanket Docker/socket access or use production targets.
+
+Local command boundaries do not control model-service traffic, IDE-provided
+context, attachments, or independently authorized tools/connectors. Keep credentials
+out of those surfaces. Path restrictions do not recognize secrets copied into other
+source files, history, logs, runtime directories, or Developer temp directories.
+They are not administrator-enforced policy: higher-priority configuration, human
+overrides, or other tool surfaces can change the effective boundary. A1 scanning
+and human review remain necessary.
 
 ## Reusing this setup
 
