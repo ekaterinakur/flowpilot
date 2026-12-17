@@ -99,6 +99,11 @@ in `pnpm-workspace.yaml`.
 
 ## Verification
 
+Repository secret protection is available through `pnpm security:setup` after
+installing the pinned Gitleaks scanner. Setup is explicit for each clone; CI scans
+history independently. See [development security](docs/development-security.md)
+for prerequisites, security tests, troubleshooting, and the limits of these controls.
+
 ```sh
 pnpm format:check
 pnpm lint

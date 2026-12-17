@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+# Git invokes pre-commit from the worktree root. Keep Git's temporary index for
+# partial/path-limited commits; the adapter preserves GIT_INDEX_FILE.
+exec node scripts/security/scan.mts staged

@@ -1,0 +1,6 @@
+title = "Repository secret scanning"
+
+# Keep all upstream rules. Exceptions require a reviewed policy change, never a
+# blanket exclusion for examples or tests.
+[extend]
+useDefault = true

@@ -12,14 +12,21 @@
     "db:generate": "pnpm --filter api db:generate",
     "db:migrate": "pnpm --filter api db:migrate",
     "db:deploy": "pnpm --filter api db:deploy",
-    "lint": "pnpm -r lint",
-    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint && oxlint --deny-warnings scripts/security/",
+    "typecheck": "pnpm -r typecheck && tsc -p scripts/security/tsconfig.json",
     "test": "pnpm -r test",
     "test:integration": "pnpm --filter api test:integration",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "security:setup": "node scripts/security/scan.mts setup",
+    "security:scan:staged": "node scripts/security/scan.mts staged",
+    "security:scan:history": "node scripts/security/scan.mts history",
+    "security:test": "node --test scripts/security/security.test.mts"
   },
   "devDependencies": {
-    "prettier": "^3.9.10"
+    "prettier": "^3.9.10",
+    "oxlint": "1.88.0",
+    "typescript": "6.0.3",
+    "@types/node": "24.19.2"
   }
 }
